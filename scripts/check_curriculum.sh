@@ -35,6 +35,8 @@ rewritten_lessons=(
   "08_Production_Architecture_and_Enterprise_Design/08_04_policy_as_code_and_governance.md"
   "08_Production_Architecture_and_Enterprise_Design/08_05_native_testing_and_static_analysis.md"
   "08_Production_Architecture_and_Enterprise_Design/08_06_multi_region_cross_state_and_terragrunt.md"
+  "11_Peak_Mastery_Custom_Provider_Development/11_01_plugin_framework_architecture.md"
+  "11_Peak_Mastery_Custom_Provider_Development/11_02_writing_a_custom_go_provider.md"
 )
 
 required_patterns=(
@@ -83,6 +85,7 @@ lab_readmes=(
   "10_Hands_On_Breakdown_Labs/lab_03_remote_state_and_concurrency_locking/README.md"
   "10_Hands_On_Breakdown_Labs/lab_04_break_it_to_learn_it/README.md"
   "10_Hands_On_Breakdown_Labs/lab_05_production_multi_tier_architecture/README.md"
+  "11_Peak_Mastery_Custom_Provider_Development/lab_custom_go_provider/README.md"
 )
 
 lab_sections=(

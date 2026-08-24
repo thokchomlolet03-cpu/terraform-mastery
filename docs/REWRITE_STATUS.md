@@ -16,11 +16,11 @@ sources, bounds its analogy, includes a visual model, and has a safe experiment.
 | 08 — Production design | Rewritten | Recheck HCP Terraform edition-specific features and third-party wrapper behavior before adoption |
 | 09 — Associate 004 | Legacy — review required | Align every exercise to the current official objective set |
 | 10 — Executable labs | Rewritten and asserted | Re-run `make labs` after changes to lessons, providers, or Terraform versions |
-| 11 — Provider development | Existing code lab; prose review required | Verify Framework APIs against pinned Go dependencies |
+| 11 — Provider development | Rewritten and asserted | Review Framework changelog before dependency upgrades; add real API acceptance tests before production use |
 | 12 — Cloud hosting examples | Time-sensitive — verify before use | Recheck prices, quotas, regions, and product availability |
 
 ## Migration order
 
-Rewrite in dependency order: 11 → 09.
+Rewrite Module 09 against the current Associate 004 objectives.
 Treat Module 12 independently because pricing and product limits require a fresh
 verification immediately before use or publication.

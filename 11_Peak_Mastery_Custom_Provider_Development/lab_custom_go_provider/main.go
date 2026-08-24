@@ -13,8 +13,12 @@ import (
 	"github.com/hashicorp/terraform-plugin-framework/providerserver"
 	"github.com/hashicorp/terraform-plugin-framework/resource"
 	resource_schema "github.com/hashicorp/terraform-plugin-framework/resource/schema"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/planmodifier"
+	"github.com/hashicorp/terraform-plugin-framework/resource/schema/stringplanmodifier"
 	"github.com/hashicorp/terraform-plugin-framework/types"
 )
+
+const version = "dev"
 
 func main() {
 	var debug bool
@@ -37,12 +41,15 @@ func main() {
 // ==============================================================================
 type DummyProvider struct{}
 
+var _ provider.Provider = &DummyProvider{}
+
 func NewDummyProvider() provider.Provider {
 	return &DummyProvider{}
 }
 
 func (p *DummyProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
 	resp.TypeName = "dummy"
+	resp.Version = version
 }
 
 func (p *DummyProvider) Schema(ctx context.Context, req provider.SchemaRequest, resp *provider.SchemaResponse) {
@@ -70,6 +77,8 @@ func (p *DummyProvider) DataSources(ctx context.Context) []func() datasource.Dat
 // ==============================================================================
 type DummyServerResource struct{}
 
+var _ resource.Resource = &DummyServerResource{}
+
 type DummyServerModel struct {
 	ID           types.String `tfsdk:"id"`
 	Name         types.String `tfsdk:"name"`
@@ -92,6 +101,9 @@ func (r *DummyServerResource) Schema(ctx context.Context, req resource.SchemaReq
 			"id": resource_schema.StringAttribute{
 				Computed:    true,
 				Description: "Allocated physical server identifier.",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.UseStateForUnknown(),
+				},
 			},
 			"name": resource_schema.StringAttribute{
 				Required:    true,
@@ -100,6 +112,9 @@ func (r *DummyServerResource) Schema(ctx context.Context, req resource.SchemaReq
 			"instance_size": resource_schema.StringAttribute{
 				Required:    true,
 				Description: "Compute size (e.g. small, medium, large).",
+				PlanModifiers: []planmodifier.String{
+					stringplanmodifier.RequiresReplace(),
+				},
 			},
 			"status": resource_schema.StringAttribute{
 				Computed:    true,
@@ -143,20 +158,30 @@ func (r *DummyServerResource) Read(ctx context.Context, req resource.ReadRequest
 		return
 	}
 
-	// Refresh state (Simulate live object check)
-	state.Status = types.StringValue("RUNNING")
+	// This learning provider has no remote API to refresh. Preserve state exactly.
+	// A production Read method would fetch the object and translate its response.
 	diags = resp.State.Set(ctx, &state)
 	resp.Diagnostics.Append(diags...)
 }
 
 func (r *DummyServerResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-	var plan DummyServerModel
-	diags := req.Plan.Get(ctx, &plan)
+	var state DummyServerModel
+	diags := req.State.Get(ctx, &state)
 	resp.Diagnostics.Append(diags...)
 	if resp.Diagnostics.HasError() {
 		return
 	}
 
+	var plan DummyServerModel
+	diags = req.Plan.Get(ctx, &plan)
+	resp.Diagnostics.Append(diags...)
+	if resp.Diagnostics.HasError() {
+		return
+	}
+
+	// Computed identity is not configuration. Preserve it from prior state while
+	// applying the mutable attributes proposed in the plan.
+	plan.ID = state.ID
 	plan.Status = types.StringValue("UPDATED_IN_PLACE")
 	diags = resp.State.Set(ctx, &plan)
 	resp.Diagnostics.Append(diags...)

@@ -8,10 +8,25 @@ terraform {
 
 provider "dummy" {}
 
+variable "server_name" {
+  type    = string
+  default = "learning-api"
+}
+
+variable "instance_size" {
+  type    = string
+  default = "small"
+
+  validation {
+    condition     = contains(["small", "medium", "large"], var.instance_size)
+    error_message = "instance_size must be small, medium, or large."
+  }
+}
+
 # Managed resource handled by our custom Go binary!
 resource "dummy_server" "web" {
-  name          = "production-api-cluster"
-  instance_size = "large"
+  name          = var.server_name
+  instance_size = var.instance_size
 }
 
 output "allocated_custom_server_id" {

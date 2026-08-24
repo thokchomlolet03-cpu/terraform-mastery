@@ -1,158 +1,110 @@
-# 11.01 Custom Provider Plugin Architecture & The Go Framework 🔌🏗️
+# 11.01 Terraform Plugin Framework architecture
 
-> **"The ultimate test of first-principles mastery: if you can write the Go binary that implements the provider contract, you understand the entire Terraform state engine from the inside out."**
+> Terraform Core owns planning and state coordination; a provider translates protocol requests into domain API operations and returns diagnostics and proposed state.
 
----
+## Why this matters
 
-## 1. The Modern Plugin Framework (Protocol v6)
+Provider development reveals the boundary between Terraform's language engine and an external platform. That boundary explains computed values, unknowns, replacement, refresh, import, diagnostics, and why provider defects can produce incorrect plans or state.
 
-HashiCorp's modern provider development architecture is built on the **`terraform-plugin-framework`** in Go.
+## Learning outcomes
+
+After this lesson, you should be able to:
+
+- locate Core, protocol, framework, provider, client, and remote API responsibilities;
+- explain provider and resource interface methods;
+- trace configuration, plan, prior state, and response state through an operation;
+- distinguish schema validation from remote API behavior;
+- identify correctness obligations for Create, Read, Update, and Delete.
+
+## Analogy: an interpreter at a negotiation
+
+Core speaks Terraform's typed protocol; a cloud API speaks its own domain model. The provider interprets requests, makes domain calls, and translates results and errors back.
+
+### Where the analogy breaks
+
+The provider does more than translate words. It defines schemas, participates in planning, persists identity, normalizes values, handles unknowns, and can influence whether a change is in-place or replacement.
+
+## First-principles reconstruction
+
+### Inputs
+
+- provider configuration and environment-derived credentials;
+- resource configuration, proposed plan, and prior state;
+- framework request types and provider/API client behavior.
+
+### Constraints
+
+Protocol v6 is the current recommended protocol and requires Terraform CLI 1.0 or later. Response data must obey the schema and planned-value consistency rules. Diagnostics must preserve actionable context without leaking secrets.
+
+### Transformation
+
+The provider server performs the plugin handshake and exposes protocol RPCs. The Framework maps them to `Provider` and `Resource` interfaces. Implementations decode typed data, call an API client, translate results, append diagnostics, and update or remove state.
+
+### Outputs
+
+Core receives schemas, diagnostics, planned behavior, refreshed values, and applied state. The remote system receives authenticated API operations from the provider client.
+
+## Execution model
 
 ```mermaid
-flowchart TD
-    subgraph Terraform Core (Go Engine)
-        CoreEngine["Plan / Apply DAG Engine"]
-    end
-
-    subgraph IPC Layer (Protocol v6)
-        Socket["gRPC over Unix Domain Socket / Named Pipe"]
-    end
-
-    subgraph Custom Go Provider Executable
-        Main["main() -> providerserver.Serve()"]
-        ProviderStruct["Provider Interface<br/>- Metadata()<br/>- Schema()<br/>- Configure()<br/>- Resources()<br/>- DataSources()"]
-        ResourceStruct["Resource Interface<br/>- Metadata()<br/>- Schema()<br/>- Create()<br/>- Read()<br/>- Update()<br/>- Delete()<br/>- ImportState()"]
-    end
-
-    CoreEngine <-->|Protocol Buffers v6| Socket
-    Socket <--> Main
-    Main --> ProviderStruct
-    ProviderStruct --> ResourceStruct
+sequenceDiagram
+    participant C as Terraform Core
+    participant S as Provider server
+    participant F as Framework interfaces
+    participant A as API client
+    participant R as Remote system
+    C->>S: Protocol v6 RPC
+    S->>F: Typed request
+    F->>A: Domain operation
+    A->>R: API request
+    R-->>A: Result or error
+    A-->>F: Domain response
+    F-->>S: Diagnostics + state
+    S-->>C: Protocol response
 ```
 
----
+## Lifecycle contract
 
-## 2. The 5 Core Provider Lifecycle Methods in Go
+- `Metadata` supplies provider type and version metadata.
+- `Schema` defines provider configuration; resource `Schema` defines configuration and state shape.
+- `Configure` builds shared clients for resources and data sources.
+- `Resources` and `DataSources` register constructor functions.
+- `Create` reads the plan, creates one remote object, and records known applied values.
+- `Read` refreshes state and removes the binding when the remote object no longer exists.
+- `Update` applies mutable differences and writes the resulting state.
+- `Delete` removes the remote object; successful deletion normally leaves no state.
 
-Every provider struct in Go implements the `provider.Provider` interface:
+## Safe experiment
 
-```go
-type dummyProvider struct{}
+1. Open the Module 11 lab's `main.go`.
+2. Trace `dummy_server` from Terraform configuration through `Metadata`, `Schema`, and `Create` to output state.
+3. Predict which method runs for a name change and which plan behavior an instance-size change has.
+4. Run `./verify.sh` and compare the evidence.
+5. Confirm state and plan artifacts are removed.
 
-// 1. Metadata: Defines the provider name (e.g. "dummy")
-func (p *dummyProvider) Metadata(ctx context.Context, req provider.MetadataRequest, resp *provider.MetadataResponse) {
-    resp.TypeName = "dummy"
-}
+## Failure laboratory
 
-// 2. Schema: Defines provider-level arguments (e.g. api_key, endpoint_url)
-func (p *dummyProvider) Schema(ctx context.Context, req provider.SchemaRequest, resp *provider.SchemaResponse) {
-    resp.Schema = schema.Schema{
-        Attributes: map[string]schema.Attribute{
-            "api_endpoint": schema.StringAttribute{
-                Optional: true,
-            },
-        },
-    }
-}
+Temporarily stop `Create` from setting the computed `id`. Run the lab and inspect the consistency or assertion failure. Restore the code and explain why a provider must return complete applied state.
 
-// 3. Configure: Instantiates client SDKs with credentials
-func (p *dummyProvider) Configure(ctx context.Context, req provider.ConfigureRequest, resp *provider.ConfigureResponse) {
-    // Reads configuration and stores API client in memory
-}
+## Retrieval questions
 
-// 4. Resources: Registers all managed resource types
-func (p *dummyProvider) Resources(ctx context.Context) []func() resource.Resource {
-    return []func() resource.Resource{
-        NewDummyServerResource,
-    }
-}
+1. Which component owns the dependency graph?
+2. Which component defines a resource's schema?
+3. What data does Create read and write?
+4. What should Read do when an object is gone?
+5. Why are compile-time interface assertions useful?
 
-// 5. DataSources: Registers read-only data sources
-func (p *dummyProvider) DataSources(ctx context.Context) []func() datasource.DataSource {
-    return []func() datasource.DataSource{}
-}
-```
+## Teach-back prompt
 
----
+Trace a replacement from configuration through planning, provider RPCs, external API operations, diagnostics, and the final state snapshot.
 
-## 3. The Resource CRUD Contract in Go
+## Official sources
 
-Each managed resource implements the `resource.Resource` interface:
+- [Plugin Framework provider servers](https://developer.hashicorp.com/terraform/plugin/framework/provider-servers)
+- [Provider implementation](https://developer.hashicorp.com/terraform/plugin/framework/providers)
+- [Create resources](https://developer.hashicorp.com/terraform/plugin/framework/resources/create)
+- [Framework RPCs](https://developer.hashicorp.com/terraform/plugin/framework/internals/rpcs)
 
-```go
-type dummyServerResource struct{}
+## Website storyboard
 
-// Schema: Declares all argument types and constraints
-func (r *dummyServerResource) Schema(ctx context.Context, req resource.SchemaRequest, resp *resource.SchemaResponse) {
-    resp.Schema = schema.Schema{
-        Attributes: map[string]schema.Attribute{
-            "id": schema.StringAttribute{
-                Computed: true, // Generated by API on Create
-            },
-            "name": schema.StringAttribute{
-                Required: true,
-            },
-            "instance_size": schema.StringAttribute{
-                Required: true,
-                PlanModifiers: []planmodifier.String{
-                    stringplanmodifier.RequiresReplace(), // <--- TRIGGERS ForceNew = true!
-                },
-            },
-        },
-    }
-}
-
-// Create: Dispatches POST API call and writes physical ID to state
-func (r *dummyServerResource) Create(ctx context.Context, req resource.CreateRequest, resp *resource.CreateResponse) {
-    var plan DummyServerModel
-    req.Plan.Get(ctx, &plan)
-
-    // Call simulated API
-    generatedID := "dummy-srv-" + uuid.New().String()[:8]
-    plan.ID = types.StringValue(generatedID)
-
-    // Save populated model into State
-    resp.State.Set(ctx, &plan)
-}
-
-// Read: Dispatches GET API call to refresh state
-func (r *dummyServerResource) Read(ctx context.Context, req resource.ReadRequest, resp *resource.ReadResponse) {
-    var state DummyServerModel
-    req.State.Get(ctx, &state)
-    // Check if remote object still exists; update attributes or call resp.State.RemoveResource(ctx)
-}
-
-// Update: Dispatches PATCH API call for mutable attributes
-func (r *dummyServerResource) Update(ctx context.Context, req resource.UpdateRequest, resp *resource.UpdateResponse) {
-    var plan DummyServerModel
-    req.Plan.Get(ctx, &plan)
-    // Send PATCH to API and update state
-    resp.State.Set(ctx, &plan)
-}
-
-// Delete: Dispatches DELETE API call
-func (r *dummyServerResource) Delete(ctx context.Context, req resource.DeleteRequest, resp *resource.DeleteResponse) {
-    // Send DELETE to API
-}
-```
-
----
-
-## 4. Local Development Testing via `dev_overrides`
-
-When developing a custom provider locally, you do not need to publish it to the public Terraform Registry or sign binaries.
-
-In your `~/.terraformrc` file:
-
-```hcl
-provider_installation {
-  dev_overrides {
-    # Directs Terraform Core to use your local compiled binary directly:
-    "hashicorp.com/custom/dummy" = "/Users/lolet/go/bin"
-  }
-
-  direct {}
-}
-```
-
-When you run `terraform plan`, Core immediately bypasses registry discovery, skips `terraform init`, and launches your local Go executable directly over IPC!
+Animate a protocol request across Core, provider server, Framework method, API client, and remote system. Learners inspect configuration, plan, prior state, diagnostics, and response state at each boundary.

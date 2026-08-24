@@ -1,56 +1,71 @@
-# Module 11 Lab: Writing & Testing a Custom Go Provider Plugin 🔌💻
+# Module 11 lab: custom Go provider lifecycle
 
-## 🎯 Lab Objectives
-1. Build a functional, standalone Go executable that implements HashiCorp's **Protocol v6** provider interface (`terraform-plugin-framework`).
-2. Implement schema validation, physical ID allocation (`Create`), state refresh (`Read`), and lifecycle destruction (`Delete`) in Go.
-3. Configure an isolated local development override (`dev_overrides`) to instruct Terraform Core to talk directly to your custom binary over local gRPC IPC without changing personal Terraform settings.
-4. Execute `terraform plan` and `terraform apply` against your custom provider with zero external cloud dependencies.
+## Purpose
 
----
+Build a local Terraform Plugin Framework provider and verify its create, update, replacement-plan, and delete behavior without cloud credentials.
 
-## 🛠️ Step-by-Step Execution Guide
+## Learning outcomes
 
-### Step 1: Inspect the Go Provider Code
-Open `main.go`. Trace how:
-- `DummyProvider` registers the `dummy_server` resource.
-- `DummyServerResource.Create()` parses the HCL plan AST, allocates a physical ID (`srv-xxxx`), and sets the state database model.
+- Trace a Protocol v6 provider from server to resource lifecycle.
+- Verify state returned by Create and Update.
+- Use `RequiresReplace` to express an immutable field.
+- Isolate development overrides from personal Terraform settings.
+- Distinguish simulated state behavior from a real remote API.
 
-### Step 2: Compile the Binary
+## Cost and safety boundary
+
+The provider makes no network or cloud API calls. It stores a simulated object only in local Terraform state. The verifier creates a temporary CLI configuration and removes it; it never edits `~/.terraformrc`.
+
+## Prerequisites
+
+- Terraform CLI 1.0 or later for Protocol v6
+- Go 1.25 or later for the pinned Plugin Framework release
+- Bash, `grep`, and network access only if Go modules are not cached
+
+## Predict before running
+
+Predict the method and result for initial creation, a `name` change, an `instance_size` change, refresh, and destroy. Decide which output proves identity preservation.
+
+## Procedure
+
 ```bash
-/usr/local/bin/go build -o bin/terraform-provider-dummy main.go
-chmod +x bin/terraform-provider-dummy
-```
-
-### Step 3: Configure `dev_overrides`
-Tell Terraform to use your local binary without overwriting `~/.terraformrc`:
-```bash
-CLI_CONFIG_FILE="$(mktemp)"
-cat << EOF > "$CLI_CONFIG_FILE"
-provider_installation {
-  dev_overrides {
-    "custom/dummy" = "$(pwd)/bin"
-  }
-  direct {}
-}
-EOF
-export TF_CLI_CONFIG_FILE="$CLI_CONFIG_FILE"
-```
-
-Remove the temporary file after the session: `rm -f "$TF_CLI_CONFIG_FILE"`.
-
-### Step 4: Run Terraform with Custom Provider
-```bash
-cd test_config
-terraform plan
-terraform apply -auto-approve
-```
-
-- Observe how Core bypasses registry downloads and executes your Go binary as an OS child process via gRPC!
-
----
-
-## 🧪 Automated Test Harness
-```bash
-chmod +x verify.sh
+cd 11_Peak_Mastery_Custom_Provider_Development/lab_custom_go_provider
 ./verify.sh
 ```
+
+The harness runs Go tests, builds `bin/terraform-provider-dummy`, creates a temporary `dev_overrides` configuration, and executes the lifecycle scenarios.
+
+## Expected evidence
+
+- The ID matches `^srv-[0-9a-f]{8}$`.
+- Create returns `RUNNING`.
+- Updating `name` preserves the ID and returns `UPDATED_IN_PLACE`.
+- Changing `instance_size` plans delete/create replacement actions.
+- Destroy completes and the trap handles early-failure cleanup.
+
+## Failure experiment
+
+Temporarily remove `stringplanmodifier.RequiresReplace()` from `instance_size`. The replacement assertion should fail. Restore the modifier and explain why replacement belongs in provider planning semantics.
+
+## Cleanup
+
+The verifier destroys its simulated resource and deletes saved plan/JSON files. Its exit trap attempts destroy after an early failure and always deletes the temporary CLI configuration. The ignored `bin/` build output may be deleted manually.
+
+## Automated verification
+
+```bash
+./verify.sh
+```
+
+Success requires build, create, output, update, replacement-plan, destroy, and cleanup assertions—not merely zero exit codes.
+
+## Official sources
+
+- [Provider servers](https://developer.hashicorp.com/terraform/plugin/framework/provider-servers)
+- [Resource lifecycle](https://developer.hashicorp.com/terraform/plugin/framework/resources)
+- [Development overrides](https://developer.hashicorp.com/terraform/cli/config/config-file#development-overrides-for-provider-developers)
+- [Acceptance testing](https://developer.hashicorp.com/terraform/plugin/testing/acceptance-tests)
+
+## Friction Hunter storyboard
+
+Show Core and the Go process side by side. Each run highlights the invoked lifecycle method, the request's plan/prior-state fields, the returned diagnostics, and the resulting state.
