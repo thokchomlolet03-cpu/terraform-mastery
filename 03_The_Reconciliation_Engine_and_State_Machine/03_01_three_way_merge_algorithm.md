@@ -1,120 +1,138 @@
-# 03.01 The 3-Way Reconciliation Algorithm & State Delta Matrix 📐🔄
+# 03.01 How Terraform creates a plan
 
-> **"A common misconception is that Terraform compares your code directly against the cloud. In reality, Terraform executes a strict 3-Way Merge Algorithm across Desired State, Prior State, and Live Reality."**
+> A plan is a provider-informed proposal built from configuration, prior state,
+> refreshed object data, schemas, and values that may still be unknown.
 
----
+## Why this matters
 
-## 1. The Three State Vectors
+Calling Terraform a “three-way merge” is memorable but incomplete. Terraform does
+not compare three uniform documents with a fixed truth table. Providers interpret
+resource semantics, some values are unknown until apply, lifecycle rules can alter
+actions, and different planning modes have different goals.
 
-During `terraform plan` and `terraform apply`, Terraform Core manages three distinct vectors of information:
+## Learning outcomes
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│ Vector 1: Desired State (D)                                            │
-│ Defined in local/VCS *.tf configuration files (What you want).         │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-┌───────────────────────────────────▼────────────────────────────────────┐
-│ Vector 2: Prior State (P)                                              │
-│ Recorded in terraform.tfstate during the last successful run.          │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │
-┌───────────────────────────────────▼────────────────────────────────────┐
-│ Vector 3: Real-World State (R)                                         │
-│ Live infrastructure fetched via read-only HTTP GET calls during refresh│
-└────────────────────────────────────────────────────────────────────────┘
-```
+After this lesson, you should be able to:
 
----
+- distinguish configuration, prior state, refreshed state, and proposed new state;
+- explain what normal, destroy, and refresh-only planning modes intend to do;
+- identify known and unknown values in a plan;
+- distinguish a speculative plan from a saved plan intended for apply;
+- explain why a plan can become stale.
 
-## 2. The Complete Mathematical Delta Matrix
+## Analogy: revising a building plan after an inspection
 
-Terraform evaluates the intersection of $(D, P, R)$ to determine the exact action to plan and execute:
+An architect has a requested design, the last recorded building plan, and a fresh
+inspection report. Specialists use all three to propose work. Some final details,
+such as a newly assigned serial number, cannot be known until construction.
 
-```mermaid
-flowchart TD
-    subgraph Three-Way Merge Engine
-        D["Desired State (D)"]
-        P["Prior State (P)"]
-        R["Live Reality (R)"]
-    end
+### Where the analogy breaks
 
-    D & P & R --> MatchEngine["Reconciliation & Delta Matrix Engine"]
-    MatchEngine --> Decision{"Evaluate (D, P, R) State"}
+There is no universal comparison table that maps every difference to an HTTP verb.
+Each provider defines schema and planning behavior for its resource types. A read
+can normalize values, a provider can mark a change as replacement, lifecycle rules
+can affect ordering, and remote data can change after the inspection.
 
-    Decision -- "D=Present, P=Absent, R=Absent" --> ActCreate["Action: Create (HTTP POST)"]
-    Decision -- "D=Present, P=Present, R=Present (Matched)" --> ActNoop["Action: No-Op (0 Delta)"]
-    Decision -- "D=Present, P=Present, R=Present (Drift)" --> ActUpdate["Action: Update in-place (HTTP PATCH)"]
-    Decision -- "D=Present, P=Present, R=Present (Immutable Change)" --> ActRecreate["Action: Destroy then Create (-/+)"]
-    Decision -- "D=Absent, P=Present, R=Present" --> ActDelete["Action: Destroy (HTTP DELETE)"]
-    Decision -- "D=Present, P=Present, R=Absent (Out-of-band deleted)" --> ActRecreate2["Action: Create (Self-Heal missing resource)"]
-```
+## First-principles reconstruction
 
-### The Truth Table of Actions:
+### Inputs
 
-| Desired ($D$) | Prior ($P$) | Reality ($R$) | Condition / Scenario | Terraform Diff Symbol | API Action Executed |
-| :--- | :--- | :--- | :--- | :---: | :--- |
-| **Present** | **Absent** | **Absent** | Brand-new resource declared in code. | `+` (Create) | `Create()` $\rightarrow$ `HTTP POST` |
-| **Present** | **Present** | **Present** | Code matches live cloud attributes. | ` ` (No change) | No action (Idempotent 0-delta). |
-| **Present** | **Present** | **Present** | Mutable attribute changed in code or cloud. | `~` (Update in-place) | `Update()` $\rightarrow$ `HTTP PUT`/`PATCH` |
-| **Present** | **Present** | **Present** | **Immutable attribute changed** (`ForceNew = true`). | `-+` or `+/-` (Replace) | `Delete()` $\rightarrow$ `HTTP DELETE` followed by `Create()` $\rightarrow$ `HTTP POST` |
-| **Absent** | **Present** | **Present** | Resource block removed from `.tf` file. | `-` (Destroy) | `Delete()` $\rightarrow$ `HTTP DELETE` |
-| **Present** | **Present** | **Absent** | Resource was deleted manually in cloud console. | `+` (Recreate) | `Create()` $\rightarrow$ `HTTP POST` (Self-healing drift) |
-| **Absent** | **Present** | **Absent** | Resource removed in code AND deleted in cloud. | `-` (Purge from state) | No cloud API call; removes entry from `.tfstate`. |
+- current configuration and input values;
+- prior Terraform state;
+- provider schemas and provider planning logic;
+- current remote-object data read during refresh, unless refresh is disabled;
+- lifecycle rules, command options, and the selected planning mode.
 
----
+### Constraints
 
-## 3. The Lifecycle of `terraform plan`
+Terraform must preserve dependencies and type rules. Values produced only by
+remote creation or update remain unknown during planning. Refresh is an
+observation step, not a guarantee that reality stays unchanged afterward.
 
-When you type `terraform plan`:
+### Transformation
+
+In normal mode, Terraform reads managed remote objects, updates its working view,
+compares the current configuration with prior state, asks providers to plan
+resource changes, and assembles actions that should move managed objects toward
+the configuration. Destroy mode proposes removal. Refresh-only mode proposes
+state and root-output updates without proposing changes to remote objects.
+
+### Outputs
+
+A plan contains proposed actions, before/after values, unknown-value markers,
+diagnostics, dependencies, and plan options. `terraform plan` alone does not apply
+the proposed infrastructure changes.
+
+## Execution model
 
 ```mermaid
-sequenceDiagram
-    autonumber
-    actor Engineer as Engineer
-    participant Core as Terraform Core
-    participant Backend as Remote State (S3)
-    participant Plugin as AWS Provider Plugin
-    participant Cloud as AWS Cloud Control Plane
-
-    Engineer->>Core: terraform plan
-    Core->>Backend: Acquire state lock & Read terraform.tfstate (Vector P)
-    Backend-->>Core: Returns JSON State
-    
-    rect rgb(240, 248, 255)
-        Note over Core,Cloud: Phase 1: Refresh (Querying Reality)
-        loop For each resource in State (P)
-            Core->>Plugin: gRPC ReadResource(id="i-08123")
-            Plugin->>Cloud: HTTPS GET /DescribeInstances?InstanceId=i-08123
-            Cloud-->>Plugin: HTTP 200 OK {status: "running", tags: {...}}
-            Plugin-->>Core: Live Attributes (Vector R)
-        end
-    end
-
-    rect rgb(255, 250, 240)
-        Note over Core: Phase 2: Diff Calculation
-        Core->>Core: Parse *.tf files (Vector D)
-        Core->>Core: Compute Delta Matrix: Δ = Compare(D, P, R)
-        Core->>Core: Build DAG of planned actions
-    end
-
-    Core-->>Engineer: Output Execution Plan (e.g. "Plan: 1 to add, 1 to change, 0 to destroy")
-    Core->>Backend: Release state lock
+flowchart LR
+    C["Configuration + inputs"] --> P["Planning"]
+    S["Prior state"] --> R["Refresh managed objects"]
+    API["Current remote data"] --> R
+    R --> P
+    PS["Provider schemas + planning"] --> P
+    O["Lifecycle + plan options"] --> P
+    P --> N["Proposed new state"]
+    P --> A["Create / update / replace / delete / no-op actions"]
+    P --> U["Unknown values resolved later"]
 ```
 
----
+## Worked example
 
-## 4. Standard Plan vs. Refresh-Only Plan
+```hcl
+resource "random_id" "release" {
+  byte_length = 4
+}
 
-Terraform provides two distinct plan behaviors:
+resource "local_file" "release" {
+  filename = "${path.module}/release-${random_id.release.hex}.txt"
+  content  = "release ${random_id.release.hex}"
+}
+```
 
-### 1. Standard Plan (`terraform plan`):
-- Reads live reality ($R$).
-- Compares against desired code ($D$).
-- **Goal**: Proposes modifying cloud infrastructure to match your `.tf` code.
+Before the first apply, `random_id.release.hex` is unknown. Terraform can still
+plan the dependency and the file creation, but it cannot display the final
+filename. Unknown does not mean erroneous; it means deferred until the producing
+operation returns a value.
 
-### 2. Refresh-Only Plan (`terraform plan -refresh-only`):
-- Reads live reality ($R$).
-- Compares against prior state ($P$).
-- **Goal**: Proposes updating your `terraform.tfstate` database to match reality **without modifying any real cloud infrastructure**.
-- Used when external drift occurred and you want your state file to accurately reflect what exists before planning changes.
+## Safe experiment
+
+1. Use Lab 02 and predict which values will be unknown on the first plan.
+2. Run `terraform plan -out=learning.tfplan`.
+3. Inspect it with `terraform show` and `terraform show -json`.
+4. Apply only the saved plan and compare the resolved values with your prediction.
+5. Run a second plan and explain the no-change result.
+6. Destroy the lab's local artifacts.
+
+## Failure laboratory
+
+Create a saved plan, then change its configuration before attempting to apply it.
+Observe Terraform's protection against applying a plan whose configuration no
+longer matches. Restore the lab afterward. Do not perform this experiment against
+shared or production state.
+
+## Retrieval questions
+
+1. Why is planning more than comparing configuration directly with a cloud API?
+2. What is the difference between refreshed state and prior state?
+3. Why can a valid plan contain unknown values?
+4. How does refresh-only mode differ from normal mode?
+5. Why should automation apply a reviewed saved plan rather than create a new one?
+
+## Teach-back prompt
+
+Explain the inputs and output of normal planning without using the phrase
+“three-way merge.” Then identify two reasons a speculative plan can become stale.
+
+## Official sources
+
+- [`terraform plan`](https://developer.hashicorp.com/terraform/cli/commands/plan)
+- [Terraform CLI workflow](https://developer.hashicorp.com/terraform/cli/run)
+- [Resource instance change lifecycle](https://developer.hashicorp.com/terraform/plugin/framework/resources/plan-modification)
+- [Plan representation and unknown values](https://developer.hashicorp.com/terraform/internals/json-format)
+
+## Website storyboard
+
+Build a planning workbench with five input cards. Readers toggle refresh and
+planning modes, then predict actions and unknown values before revealing the plan.

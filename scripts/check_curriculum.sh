@@ -10,6 +10,9 @@ rewritten_lessons=(
   "02_Terraform_Core_Architecture_and_Internals/02_01_core_engine_ast_and_dag.md"
   "02_Terraform_Core_Architecture_and_Internals/02_02_grpc_plugin_system_and_ipc.md"
   "02_Terraform_Core_Architecture_and_Internals/02_03_filesystem_artifacts_deep_dive.md"
+  "03_The_Reconciliation_Engine_and_State_Machine/03_01_three_way_merge_algorithm.md"
+  "03_The_Reconciliation_Engine_and_State_Machine/03_02_provider_crud_contract.md"
+  "03_The_Reconciliation_Engine_and_State_Machine/03_03_dag_parallel_execution_and_concurrency.md"
 )
 
 required_patterns=(

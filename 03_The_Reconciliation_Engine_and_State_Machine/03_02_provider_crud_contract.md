@@ -1,121 +1,140 @@
-# 03.02 The Provider Plugin CRUD Contract & The ForceNew Flag 🔌⚙️
+# 03.02 Provider resource lifecycle and replacement
 
-> **"Every Terraform provider is an implementation of a standard Go interface. Understanding the CRUD contract reveals why certain attribute modifications trigger catastrophic unplanned destruction."**
+> Providers implement resource lifecycle operations and planning rules; Terraform
+> Core coordinates those operations without assuming a particular cloud API verb.
 
----
+## Why this matters
 
-## 1. The Standardized Go CRUD Interface
+The shortcut “CRUD equals POST, GET, PATCH, DELETE” fails across real APIs and
+modern provider implementations. Some creates require many requests, updates may
+be modeled as replacement, reads may normalize data, and a failed operation can
+still leave a remote object that must be recorded or recovered.
 
-Regardless of whether a provider manages AWS, Azure, Datadog, or GitHub, the plugin author implements a standard Go resource contract (historically `schema.Resource` or the modern `terraform-plugin-framework`):
+## Learning outcomes
 
-```go
-// Simplified conceptual representation of the Provider Resource Contract
-type Resource interface {
-    // Read: Queries the remote API to fetch current state
-    Read(ctx context.Context, req ReadRequest, resp *ReadResponse)
-    
-    // Create: Sends HTTP POST/PUT to provision a new cloud resource
-    Create(ctx context.Context, req CreateRequest, resp *CreateResponse)
-    
-    // Update: Sends HTTP PUT/PATCH to modify existing mutable attributes
-    Update(ctx context.Context, req UpdateRequest, resp *UpdateRequest)
-    
-    // Delete: Sends HTTP DELETE to destroy the resource
-    Delete(ctx context.Context, req DeleteRequest, resp *DeleteResponse)
+After this lesson, you should be able to:
+
+- identify Core and provider responsibilities across a resource lifecycle;
+- explain create, read, update, and delete as semantic operations rather than HTTP verbs;
+- identify replacement in a plan before apply;
+- explain how provider plan modification can require replacement;
+- evaluate `create_before_destroy` without promising zero downtime.
+
+## Analogy: replacing a passport
+
+Some details can be corrected on an account, while changing a passport's identity
+requires issuing a new document and invalidating the old one. The authority—not
+the applicant—defines which changes require replacement.
+
+### Where the analogy breaks
+
+Provider behavior is code and schema, not a single government rulebook. A provider
+can use SDKs, multiple API calls, polling, imports, private state, and plan
+modifiers. Replacement order also depends on lifecycle configuration, dependency
+edges, uniqueness constraints, quotas, and provider behavior.
+
+## First-principles reconstruction
+
+### Inputs
+
+- configured and prior resource values;
+- provider schema, validation, and plan-modification rules;
+- current remote-object data;
+- lifecycle meta-arguments and explicit replacement requests;
+- target API permissions, quotas, and availability.
+
+### Constraints
+
+Terraform needs a stable resource identity in state. Some remote systems cannot
+change an identity-defining property in place. Providers must return diagnostics
+and the most accurate state they can after operations, including partial results.
+
+### Transformation
+
+Core sends lifecycle requests through the provider protocol. The provider validates
+and plans provider-specific values, marks replacement when required, performs the
+semantic create/read/update/delete operation, waits or polls when necessary, and
+returns new state and diagnostics. Core schedules those operations in the wider
+dependency graph.
+
+### Outputs
+
+A plan can show create (`+`), update in place (`~`), destroy (`-`), replacement,
+or no change. Replacement can be destroy-then-create or create-then-destroy, but
+the displayed plan—not a memorized default—must be reviewed.
+
+## Execution model
+
+```mermaid
+flowchart TD
+    D["Configuration difference"] --> PP["Provider planning rules"]
+    PP --> Q{"In-place update supported?"}
+    Q -->|Yes| U["Plan update"]
+    Q -->|No| R["Plan replacement"]
+    R --> L{"create_before_destroy feasible?"}
+    L -->|Yes| C["Create candidate before old object removal"]
+    L -->|No| X["Destroy then create, or plan failure"]
+    C --> H["Dependencies and health checks still matter"]
+```
+
+## Worked example
+
+```hcl
+resource "random_id" "stable" {
+  byte_length = 4
+
+  keepers = {
+    release = var.release
+  }
+
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 ```
 
-```mermaid
-flowchart LR
-    subgraph Terraform Core
-        PlanEngine["Plan & Apply Engine"]
-    end
+Changing `var.release` causes the provider-managed value to be replaced. The plan
+shows the replacement ordering. This local example demonstrates the mechanism,
+but it does not prove an application will avoid downtime: traffic shifting,
+health, names, quotas, and dependent resources remain system-design concerns.
 
-    subgraph Provider Plugin Interface
-        Read["Read() ──► HTTP GET"]
-        Create["Create() ──► HTTP POST"]
-        Update["Update() ──► HTTP PATCH"]
-        Delete["Delete() ──► HTTP DELETE"]
-    end
+## Safe experiment
 
-    subgraph Cloud Control Plane
-        API["Cloud REST API"]
-    end
+1. Create the example in a temporary local-only Terraform directory.
+2. Apply with one `release` value.
+3. Change the value and predict the replacement symbols and order.
+4. Run `terraform plan` and compare it with your prediction.
+5. Remove `create_before_destroy`, plan again, and explain the difference.
+6. Destroy the local resource.
 
-    PlanEngine -->|Refresh / Plan| Read
-    PlanEngine -->|Add Resource| Create
-    PlanEngine -->|Modify Mutable| Update
-    PlanEngine -->|Remove / Replace| Delete
+## Failure laboratory
 
-    Read --> API
-    Create --> API
-    Update --> API
-    Delete --> API
-```
+Add a precondition that rejects the new release value. Predict whether Terraform
+will destroy the existing object first. Run the plan and observe that validation
+can prevent the proposed replacement before apply. Restore the configuration.
 
----
+## Retrieval questions
 
-## 2. Schema Mutability: Mutable Attributes vs. `ForceNew = true`
+1. Why is a provider Create operation not synonymous with HTTP POST?
+2. Who decides that a particular attribute change requires replacement?
+3. What evidence tells you the planned replacement order?
+4. Why does `create_before_destroy` not guarantee zero downtime?
+5. What must a provider report after a partially successful operation?
 
-In cloud architecture, not all attributes can be updated in-place on a running resource.
+## Teach-back prompt
 
-### Example 1: Mutable Attributes (Safe In-Place Update)
-- Adding or editing a **Tag** (`tags = { Environment = "Production" }`).
-- Modifying a Security Group description.
-- **Provider Behavior**: The plugin's `Update()` function is called. It sends an `HTTP PATCH` or `HTTP POST /CreateTags`. The physical resource ID (`i-08123`) is preserved.
+Explain replacement to an application owner, separating Terraform behavior from
+API constraints and from the wider availability architecture.
 
-### Example 2: Immutable Attributes (`ForceNew = true` Trap ⚠️)
-- Changing an EC2 Instance's **AMI ID** (`ami = "ami-new"`).
-- Changing an AWS Subnet's **CIDR Block** (`cidr_block = "10.0.2.0/24"`).
-- Changing an RDS Database's storage encryption KMS key.
-- **Physical Reason**: Cloud hypervisors cannot swap the root volume image or change the underlying network fabric of a live running VM without rebuilding it.
-- **Schema Flag**: In the provider's Go code, the schema explicitly sets:
-  ```go
-  "ami": {
-      Type:     schema.TypeString,
-      Required: true,
-      ForceNew: true, // <--- CRITICAL ENGINE FLAG
-  }
-  ```
+## Official sources
 
----
+- [Provider Framework resources](https://developer.hashicorp.com/terraform/plugin/framework/resources)
+- [Create resource operation](https://developer.hashicorp.com/terraform/plugin/framework/resources/create)
+- [Plan modification and replacement](https://developer.hashicorp.com/terraform/plugin/framework/resources/plan-modification)
+- [`lifecycle` meta-argument](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle)
 
-## 3. What Happens When `ForceNew` is Triggered?
+## Website storyboard
 
-When Terraform Core detects that an attribute with `ForceNew = true` has changed:
-
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Core as Terraform Core
-    participant Plugin as Provider Plugin
-    participant Cloud as Cloud API
-
-    Note over Core: Attribute 'ami' changed on aws_instance.web.<br/>Schema has ForceNew = true!
-    Note over Core: By default, Terraform uses Destroy-then-Create!
-    
-    rect rgb(255, 230, 230)
-        Core->>Plugin: Delete(id="i-08123")
-        Plugin->>Cloud: HTTP DELETE /instances/i-08123
-        Cloud-->>Plugin: Instance Terminated (DOWNTIME BEGINS)
-        Plugin-->>Core: Deleted successfully
-    end
-
-    rect rgb(230, 255, 230)
-        Core->>Plugin: Create(new config)
-        Plugin->>Cloud: HTTP POST /instances
-        Cloud-->>Plugin: New Instance Active (id="i-09999")
-        Plugin-->>Core: Created successfully
-    end
-```
-
-### The Production Outage Risk:
-By default, Terraform executes **Destroy-then-Create**:
-1. It deletes the live running database or server (`HTTP DELETE`).
-2. If the subsequent `Create()` call fails (e.g., cloud capacity shortage, quota limit exceeded, or bad subnet configuration), **your production environment is left completely dead with no running instance.**
-
-### The Solution: Zero-Downtime Lifecycle
-We use the `create_before_destroy` lifecycle meta-argument (detailed in Module 06) to force Terraform to reverse the sequence:
-1. Spin up the new replacement resource.
-2. Wait for it to become healthy.
-3. Tear down the old resource.
+Animate an attribute change entering provider planning. Let the learner choose an
+in-place or replacement prediction, then reveal order, constraints, and potential
+availability gaps.
