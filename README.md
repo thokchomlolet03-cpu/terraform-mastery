@@ -53,13 +53,16 @@ structure.
 | **[07](07_State_Manipulation_and_Safe_Refactoring/)** | **[State Operations & Safe Refactoring](07_State_Manipulation_and_Safe_Refactoring/07_01_cli_state_operations.md)** | Supported state inspection, declarative address moves, governed import and ownership transfer, and evidence-first state incident recovery. |
 | **[08](08_Production_Architecture_and_Enterprise_Design/)** | **[Production Architecture & Enterprise Design](08_Production_Architecture_and_Enterprise_Design/08_01_blast_radius_isolation.md)** | Blast radius isolation, enterprise module design, zero-laptop CI/CD pipelines, Policy as Code, **Native Testing (`.tftest.hcl`)**, **Multi-Region provider aliases**, and **Terragrunt / Terramate**. |
 | **[09](09_Exam_Mastery_HashiCorp_Certified_Associate_004/)** | **[Exam Mastery: HashiCorp Associate (004)](09_Exam_Mastery_HashiCorp_Certified_Associate_004/09_01_exam_mechanics_vs_syntax.md)** | Operational risk evaluation, high-weightage trap drills, and 30+ deep-dive first-principles questions. |
-| **[10](10_Hands_On_Breakdown_Labs/)** | **[Hands-On Break-and-Learn Labs](10_Hands_On_Breakdown_Labs/)** | 5 executable breakdown labs with automated test scripts and native `.tftest.hcl` test suites. |
+| **[10](10_Hands_On_Breakdown_Labs/)** | **[Hands-On Predict-and-Verify Labs](10_Hands_On_Breakdown_Labs/)** | Five local-only labs with explicit cost boundaries, predictions, observable evidence, failure experiments, cleanup traps, assertions, and native tests. |
 | **[11](11_Peak_Mastery_Custom_Provider_Development/)** | **[Peak Mastery: Custom Provider Plugin Development](11_Peak_Mastery_Custom_Provider_Development/11_01_plugin_framework_architecture.md)** | Writing custom Go providers using `terraform-plugin-framework` (Protocol v6), `dev_overrides` in `~/.terraformrc`, and building a working Go provider executable. |
 | **[12](12_Zero_Cost_Cloud_Architecture_and_Global_Access/)** | **[Zero-Cost Cloud Architecture & Global Access](12_Zero_Cost_Cloud_Architecture_and_Global_Access/12_01_gcp_zero_cost_hosting_analysis.md)** | **$0.00/month Google Cloud architecture**: Firebase Hosting (Spark Plan), avoiding the $18/mo Load Balancer trap, running in-browser labs via Google Cloud Shell, and GCP Always-Free Tier (`e2-micro`) Terraform stack. |
 
 ---
 
 ## 🔬 Hands-On Breakdown Lab Suite
+
+Lab design and evidence requirements are defined in
+[docs/LAB_TEMPLATE.md](docs/LAB_TEMPLATE.md).
 
 The `10_Hands_On_Breakdown_Labs/`, `11_Peak_Mastery_Custom_Provider_Development/`, and `12_Zero_Cost_Cloud_Architecture_and_Global_Access/` directories contain self-contained, executable labs:
 

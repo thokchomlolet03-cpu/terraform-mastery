@@ -1,6 +1,20 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}"
+
+cleanup() {
+  terraform destroy -auto-approve -no-color >/dev/null 2>&1 || true
+  rm -f dag_graph.dot dag_graph.png
+}
+trap cleanup EXIT INT TERM
+
+command -v dot >/dev/null || {
+  echo "Graphviz 'dot' is required for Lab 02 verification." >&2
+  exit 1
+}
+
 echo "============================================================"
 echo "🧪 Running Lab 02: Modular DAG & Graph Visualization Tests"
 echo "============================================================"
@@ -19,7 +33,8 @@ terraform test -no-color
 
 # Step 4: Generate DAG Graph
 echo "▶️ Step 4: Generating DAG graph image with dot..."
-terraform graph | dot -Tpng -o dag_graph.png
+terraform graph > dag_graph.dot
+dot -Tpng dag_graph.dot -o dag_graph.png
 
 if [[ ! -f "dag_graph.png" ]]; then
   echo "❌ Error: dag_graph.png failed to render!"
@@ -33,17 +48,27 @@ terraform apply -auto-approve -no-color
 
 # Step 6: Check module state output
 echo "▶️ Step 6: Validating state module addressing..."
-VPC_ID=$(terraform output -raw vpc_id)
-if [[ -z "${VPC_ID}" ]]; then
+vpc_id="$(terraform output -raw vpc_id)"
+if [[ -z "${vpc_id}" ]]; then
   echo "❌ Error: VPC output is empty!"
   exit 1
 fi
-echo "✅ Verified modular topology output: ${VPC_ID}"
+terraform state list | grep -q '^module\.network\.' || {
+  echo "Error: network module addresses are missing from state." >&2
+  exit 1
+}
+terraform state list | grep -q '^module\.compute\.' || {
+  echo "Error: compute module addresses are missing from state." >&2
+  exit 1
+}
+echo "Verified modular topology output: ${vpc_id}"
 
 # Step 7: Cleanup
 echo "▶️ Step 7: Cleaning up resources (terraform destroy)..."
 terraform destroy -auto-approve -no-color
 
 echo "============================================================"
-echo "🎉 Lab 02 Passed Successfully! DAG, Modularity & Native Tests Verified."
+trap - EXIT INT TERM
+rm -f dag_graph.dot dag_graph.png
+echo "Lab 02 passed: tests, graph rendering, module addresses, and cleanup verified."
 echo "============================================================"

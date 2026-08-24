@@ -1,6 +1,15 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+cd "${SCRIPT_DIR}"
+
+cleanup() {
+  terraform destroy -auto-approve -no-color >/dev/null 2>&1 || true
+  rm -f lab01.tfplan lab01-debug.log
+}
+trap cleanup EXIT INT TERM
+
 echo "============================================================"
 echo "🧪 Running Lab 01: Core Primitives & Engine Tracing Tests"
 echo "============================================================"
@@ -30,8 +39,16 @@ if [[ ! -f "terraform.tfstate" ]]; then
 fi
 
 # Step 5: Check state contents
-SERVER_ID=$(terraform output -raw allocated_server_id)
-echo "✅ Successfully allocated simulated server ID: ${SERVER_ID}"
+server_id="$(terraform output -raw allocated_server_id)"
+if [[ -z "${server_id}" ]]; then
+  echo "Error: allocated_server_id is empty." >&2
+  exit 1
+fi
+terraform state list | grep -Fxq "local_file.server_manifest" || {
+  echo "Error: local_file.server_manifest is missing from state." >&2
+  exit 1
+}
+echo "Successfully allocated simulated server ID: ${server_id}"
 
 # Step 6: Cleanup
 echo "▶️ Step 5: Cleaning up resources (terraform destroy)..."
@@ -43,5 +60,7 @@ if [[ -f "server_manifest.json" ]]; then
 fi
 
 echo "============================================================"
-echo "🎉 Lab 01 Passed Successfully! All Engine Mechanics Verified."
+trap - EXIT INT TERM
+rm -f lab01.tfplan lab01-debug.log
+echo "Lab 01 passed: workflow, binding, output, and cleanup verified."
 echo "============================================================"

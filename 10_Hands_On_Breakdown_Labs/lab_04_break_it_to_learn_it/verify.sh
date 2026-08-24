@@ -1,46 +1,87 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-echo "============================================================"
-echo "🧪 Running Lab 04: Break It to Learn It Failure Tests"
-echo "============================================================"
+SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+move_dir=""
+import_dir=""
 
-# Step 1: Initialize
-echo "▶️ Step 1: Running terraform init..."
-terraform init -no-color
+remove_temp_dir() {
+  local target_dir="$1"
+  local temp_root="${TMPDIR:-/tmp}"
+  if [[ -n "${target_dir}" && -d "${target_dir}" && "${target_dir}" == "${temp_root}"* ]]; then
+    rm -rf -- "${target_dir}"
+  fi
+}
 
-# Step 2: Validate
-echo "▶️ Step 2: Running terraform validate..."
-terraform validate -no-color
+cleanup() {
+  terraform -chdir="${SCRIPT_DIR}" destroy -auto-approve -no-color >/dev/null 2>&1 || true
+  rm -f "${SCRIPT_DIR}/app_config.json" \
+    "${SCRIPT_DIR}/lab04-refresh.txt" \
+    "${SCRIPT_DIR}/lab04-replace.tfplan"
+  remove_temp_dir "${move_dir}"
+  remove_temp_dir "${import_dir}"
+}
+trap cleanup EXIT INT TERM
 
-# Step 3: Apply initial configuration
-echo "▶️ Step 3: Running terraform apply (Importing unmanaged asset & provisioning)..."
-terraform apply -auto-approve -no-color
+echo "==> Scenario 1: drift and refresh-only"
+terraform -chdir="${SCRIPT_DIR}" init -no-color
+terraform -chdir="${SCRIPT_DIR}" validate -no-color
+terraform -chdir="${SCRIPT_DIR}" apply -auto-approve -no-color
 
-# Step 4: Inject State Drift out-of-band
-echo "▶️ Step 4: Injecting manual out-of-band drift into app_config.json..."
-echo '{"port": 9999, "environment": "MANUAL_OUT_OF_BAND_DRIFT"}' > app_config.json
+printf '%s\n' '{"port":9999,"environment":"MANUAL_OUT_OF_BAND_DRIFT"}' > "${SCRIPT_DIR}/app_config.json"
 
-# Step 5: Test refresh-only detection
-echo "▶️ Step 5: Verifying terraform plan -refresh-only detects drift..."
-terraform plan -refresh-only -no-color
-
-# Step 6: Reconcile drift back to code target
-echo "▶️ Step 6: Running standard terraform apply to reconcile drift back to target..."
-terraform apply -auto-approve -no-color
-
-# Step 7: Verify content was restored by reconciliation engine
-if grep -q "MANUAL_OUT_OF_BAND_DRIFT" app_config.json; then
-  echo "❌ Error: Reconciliation engine failed to overwrite manual drift!"
+set +e
+terraform -chdir="${SCRIPT_DIR}" plan -refresh-only -detailed-exitcode -no-color > "${SCRIPT_DIR}/lab04-refresh.txt"
+refresh_status=$?
+set -e
+if [[ "${refresh_status}" -ne 2 ]]; then
+  echo "Expected refresh-only to detect an external change; exit was ${refresh_status}." >&2
   exit 1
 fi
-echo "✅ Drift successfully detected and reconciled back to target HCL state!"
 
-# Step 8: Cleanup
-echo "▶️ Step 7: Cleaning up resources (terraform destroy)..."
-terraform destroy -auto-approve -no-color
-rm -f app_config.json production_manifest.txt
+terraform -chdir="${SCRIPT_DIR}" apply -auto-approve -no-color
+if grep -q "MANUAL_OUT_OF_BAND_DRIFT" "${SCRIPT_DIR}/app_config.json"; then
+  echo "Normal apply did not restore configured content." >&2
+  exit 1
+fi
 
-echo "============================================================"
-echo "🎉 Lab 04 Passed Successfully! Breakdown & Recovery Verified."
-echo "============================================================"
+echo "==> Scenario 2: reviewed replacement"
+terraform -chdir="${SCRIPT_DIR}" plan \
+  -replace=random_id.replacement_target \
+  -out=lab04-replace.tfplan \
+  -no-color
+terraform -chdir="${SCRIPT_DIR}" show -json lab04-replace.tfplan |
+  grep -Eq '"actions":\["(delete","create|create","delete)"\]' || {
+    echo "Replacement action array was not found in plan JSON." >&2
+    exit 1
+  }
+
+echo "==> Scenario 3: declarative moved block"
+move_dir="$(mktemp -d "${TMPDIR:-/tmp}/terraform-mastery-move.XXXXXX")"
+cp "${SCRIPT_DIR}/fixtures/moved_before.tf" "${move_dir}/main.tf"
+terraform -chdir="${move_dir}" init -backend=false -no-color
+terraform -chdir="${move_dir}" apply -auto-approve -no-color
+cp "${SCRIPT_DIR}/fixtures/moved_after.tf" "${move_dir}/main.tf"
+terraform -chdir="${move_dir}" plan -no-color > "${move_dir}/moved.plan"
+grep -q "has moved to" "${move_dir}/moved.plan" || {
+  echo "Moved-block evidence was not present in the plan." >&2
+  exit 1
+}
+terraform -chdir="${move_dir}" apply -auto-approve -no-color
+terraform -chdir="${move_dir}" plan -detailed-exitcode -no-color
+
+echo "==> Scenario 4: configuration-driven import"
+import_dir="$(mktemp -d "${TMPDIR:-/tmp}/terraform-mastery-import.XXXXXX")"
+cp "${SCRIPT_DIR}/fixtures/import.tf" "${import_dir}/main.tf"
+terraform -chdir="${import_dir}" init -backend=false -no-color
+terraform -chdir="${import_dir}" apply -auto-approve -no-color
+terraform -chdir="${import_dir}" state list | grep -Fxq "terraform_data.adopted" || {
+  echo "Imported address is missing from state." >&2
+  exit 1
+}
+terraform -chdir="${import_dir}" plan -detailed-exitcode -no-color
+
+terraform -chdir="${SCRIPT_DIR}" destroy -auto-approve -no-color
+trap - EXIT INT TERM
+cleanup
+echo "Lab 04 passed: drift, replacement, move, import, and cleanup verified."

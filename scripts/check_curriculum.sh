@@ -70,3 +70,42 @@ for relative_path in "${rewritten_lessons[@]}"; do
 done
 
 echo "Curriculum content check passed (${#rewritten_lessons[@]} rewritten lessons)."
+
+lab_readmes=(
+  "10_Hands_On_Breakdown_Labs/lab_01_core_primitive_and_trace/README.md"
+  "10_Hands_On_Breakdown_Labs/lab_02_modular_dag_and_graph_visualization/README.md"
+  "10_Hands_On_Breakdown_Labs/lab_03_remote_state_and_concurrency_locking/README.md"
+  "10_Hands_On_Breakdown_Labs/lab_04_break_it_to_learn_it/README.md"
+  "10_Hands_On_Breakdown_Labs/lab_05_production_multi_tier_architecture/README.md"
+)
+
+lab_sections=(
+  "## Purpose"
+  "## Learning outcomes"
+  "## Cost and safety boundary"
+  "## Prerequisites"
+  "## Predict before running"
+  "## Procedure"
+  "## Expected evidence"
+  "## Failure experiment"
+  "## Cleanup"
+  "## Automated verification"
+  "## Official sources"
+  "## Friction Hunter storyboard"
+)
+
+for relative_path in "${lab_readmes[@]}"; do
+  lab="${ROOT_DIR}/${relative_path}"
+  for section in "${lab_sections[@]}"; do
+    grep -Fqx "${section}" "${lab}" || {
+      echo "${relative_path}: missing section '${section}'" >&2
+      exit 1
+    }
+  done
+  grep -Eq 'https://developer\.hashicorp\.com/' "${lab}" || {
+    echo "${relative_path}: missing an official HashiCorp source" >&2
+    exit 1
+  }
+done
+
+echo "Lab documentation check passed (${#lab_readmes[@]} executable labs)."

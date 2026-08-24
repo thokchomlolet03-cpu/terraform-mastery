@@ -1,48 +1,91 @@
-# Lab 01: Core Primitives & Low-Level Engine Tracing 🔬⚡
+# Lab 01: Core workflow and provider trace
 
-## 🎯 Lab Objectives
-1. Execute the core workflow: `init` $\rightarrow$ `validate` $\rightarrow$ `plan` $\rightarrow$ `apply` $\rightarrow$ `destroy`.
-2. Inspect the low-level gRPC sub-processes and JSON payloads using `TF_LOG=TRACE`.
-3. Dissect `.terraform.lock.hcl` cryptographic checksums (`h1:` hashes).
-4. Inspect the generated `terraform.tfstate` database and verify the mapping between logical HCL addresses and allocated IDs.
+## Purpose
 
----
+Observe initialization, validation, planning, apply, state inspection, and destroy
+with local-only providers.
 
-## 🛠️ Step-by-Step Execution Guide
+## Learning outcomes
 
-### Step 1: Initialize Providers & Inspect Lockfile
+- classify artifacts created by `terraform init`;
+- distinguish validation and planning from apply effects;
+- observe provider lifecycle trace events without treating log wording as an API;
+- inspect state through supported Terraform commands;
+- verify cleanup of the managed local file.
+
+## Cost and safety boundary
+
+This lab creates one JSON file, random state, and Terraform working artifacts on
+the local machine. It calls the Terraform Registry during first initialization but
+uses no cloud account and creates no paid resources. Debug logs and saved plans can
+contain sensitive data; do not publish them.
+
+## Prerequisites
+
+- Terraform compatible with `required_version`;
+- network access for the first provider installation;
+- write permission in this directory.
+
+## Predict before running
+
+Draw the sequence `init → validate → plan → apply → inspect → destroy`. Predict
+which step first creates `server_manifest.json` and which files should remain after
+destroy.
+
+## Procedure
+
 ```bash
 terraform init
-```
-- Open `.terraform.lock.hcl`. Observe the `h1:` and `zh:` hashes. Notice how Terraform pins the exact provider byte-stream.
-- Inspect the `.terraform/providers/` directory to see the extracted Go plugin executables on disk.
-
-### Step 2: Validate Syntax Locally (Offline)
-```bash
 terraform validate
+terraform plan -out=lab01.tfplan
+terraform show lab01.tfplan
+TF_LOG=DEBUG TF_LOG_PATH=lab01-debug.log terraform apply lab01.tfplan
+terraform state list
+terraform show -json
+terraform destroy
 ```
-- Core forks the local provider binary as an OS child process, queries its schema over gRPC IPC, and validates the AST in memory with zero network calls.
 
-### Step 3: Trace Low-Level Engine IPC Calls During Plan
+Delete the sensitive saved plan and debug log after inspection.
+
+## Expected evidence
+
+- `.terraform/` contains installed provider packages and working metadata;
+- `.terraform.lock.hcl` records provider selections and checksums;
+- the plan proposes the local file but does not create it;
+- apply creates `server_manifest.json` and state binds its Terraform address;
+- destroy removes the managed file.
+
+## Failure experiment
+
+Add an unsupported argument to `local_file.server_manifest`. Predict and observe
+the validation diagnostic, then restore the configuration.
+
+## Cleanup
+
 ```bash
-TF_LOG=TRACE terraform plan
+terraform destroy -auto-approve
+rm -f lab01.tfplan lab01-debug.log
 ```
-- Read the terminal output. Look for lines containing:
-  - `[TRACE] GRPCProvider: GetProviderSchema`
-  - `[TRACE] GRPCProvider: PlanResourceChange`
-  - `[DEBUG] plugin: starting plugin: path=...`
 
-### Step 4: Apply and Inspect the State Database
-```bash
-terraform apply -auto-approve
-```
-- Open `terraform.tfstate` in an editor.
-- Note the `serial`, `lineage`, and `resources[0].instances[0].attributes.id` mapping.
-- Inspect the generated physical file: `cat server_manifest.json`.
+The explicit `rm` targets only disposable artifacts named by this lab.
 
-### Step 5: Automated Verification
-Run the included verification script:
+## Automated verification
+
 ```bash
-chmod +x verify.sh
 ./verify.sh
 ```
+
+The verifier initializes, validates, applies, asserts the file and output, destroys,
+and asserts removal.
+
+## Official sources
+
+- [Terraform CLI workflow](https://developer.hashicorp.com/terraform/cli/run)
+- [`terraform init`](https://developer.hashicorp.com/terraform/cli/commands/init)
+- [Dependency lock file](https://developer.hashicorp.com/terraform/language/files/dependency-lock)
+- [Debugging Terraform](https://developer.hashicorp.com/terraform/internals/debugging)
+
+## Friction Hunter storyboard
+
+Show artifacts appearing along the command timeline. A trace overlay maps observed
+provider events to Core/provider responsibilities while warning that logs can change.

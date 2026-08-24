@@ -1,35 +1,84 @@
-# Lab 04: Break It to Learn It (Intentional Failure Engineering) 💥🔬
+# Lab 04: Drift, replacement, move, and import
 
-## 🎯 Lab Objectives
-1. **Drift Injection & Reconciliation**: Simulate out-of-band modifications and observe `terraform plan -refresh-only` vs standard `terraform plan`.
-2. **ForceNew Replacement Traps**: Observe immutable argument changes (`-/+`) and understand why `create_before_destroy = true` prevents downtime.
-3. **Declarative Refactoring with `moved {}` Blocks**: Rename resources in HCL without destroying running infrastructure.
-4. **Declarative `import {}` Blocks**: Bring unmanaged existing infrastructure into Terraform state without manual recreating.
+## Purpose
 
----
+Create controlled local failures and migrations, then prove recovery behavior with
+plans, state addresses, and filesystem evidence.
 
-## 🛠️ Step-by-Step Breakdown Experiments
+## Learning outcomes
 
-### Experiment 1: State Drift Simulation
-1. Run `terraform apply` to create `app_config.json`.
-2. Manually edit `app_config.json` outside Terraform (simulating an engineer tweaking a setting in the AWS Console).
-3. Run `terraform plan -refresh-only` $\rightarrow$ Notice how Terraform plans to update the state file to reflect reality without touching the disk/cloud.
-4. Run standard `terraform plan` $\rightarrow$ Notice how Terraform plans to overwrite your manual change back to the declared HCL target.
+- compare normal and refresh-only plans after drift;
+- inspect an explicit replacement plan and its ordering;
+- execute a real declarative address move from prior state;
+- execute a configuration-driven import in isolated state;
+- generate a fresh plan after every state-changing experiment.
 
-### Experiment 2: Declarative `moved` Blocks
-1. Rename a resource address in code from `local_file.legacy_manifest` to `local_file.production_manifest`.
-2. With the `moved {}` block present, Terraform detects the migration and performs an in-place state address update with **0 deletions and 0 creations**.
+## Cost and safety boundary
 
-### Experiment 3: Declarative `import` Blocks
-1. Create a raw unmanaged file on disk: `echo "EXTERNAL_LEGACY_CONTENT_DATA" > unmanaged_legacy_file.txt`.
-2. With the `import {}` block declared, run `terraform plan`.
-3. Notice that Terraform plans to import the file into state with zero destructive recreation!
+All scenarios use local files, random values, or the built-in `terraform_data`
+resource in disposable directories. No cloud account or paid resource is used.
+The verifier mutates local files intentionally and cleans them on exit.
 
----
+## Prerequisites
 
-## 🧪 Automated Test Harness
-Run the end-to-end breakdown verification:
+- Terraform and a POSIX-compatible shell;
+- network access for first installation of local/random providers;
+- write permission for this directory and the system temporary directory.
+
+## Predict before running
+
+For each scenario, write the expected plan actions and state addresses before
+running: drift, forced replacement, old-to-new move, and import.
+
+## Procedure
+
+Run the automated verifier, then inspect its four labeled scenarios:
+
 ```bash
-chmod +x verify.sh
 ./verify.sh
 ```
+
+The move and import scenarios execute inside temporary directories copied from
+`fixtures/`, so they cannot alter the main lab state.
+
+## Expected evidence
+
+- refresh-only detects the external file change without proposing its restoration;
+- normal apply restores configuration intent;
+- a `-replace` plan contains create/delete actions;
+- the moved fixture reports the old address moving to the new address and reaches a
+  no-change plan after apply;
+- the import fixture binds an existing built-in resource identity and reaches a
+  stable subsequent plan.
+
+## Failure experiment
+
+Remove the moved block from the after fixture in a disposable copy. Compare its
+create/delete plan with the address-only migration, then discard the copy.
+
+## Cleanup
+
+The verifier installs an exit trap. Manual cleanup is:
+
+```bash
+terraform destroy -auto-approve
+rm -f app_config.json lab04-replace.tfplan
+```
+
+## Automated verification
+
+```bash
+./verify.sh
+```
+
+## Official sources
+
+- [Refresh-only planning](https://developer.hashicorp.com/terraform/cli/commands/plan#refresh-only-mode)
+- [`-replace`](https://developer.hashicorp.com/terraform/cli/commands/plan#replace-address)
+- [`moved` block](https://developer.hashicorp.com/terraform/language/block/moved)
+- [`import` block](https://developer.hashicorp.com/terraform/language/block/import)
+
+## Friction Hunter storyboard
+
+Present four break/fix stations. Learners must predict state and remote effects
+before each station unlocks its command output.

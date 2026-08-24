@@ -3,6 +3,27 @@ set -euo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)"
 LABS_DIR="${ROOT_DIR}/10_Hands_On_Breakdown_Labs"
+LAB05_DIR="${LABS_DIR}/lab_05_production_multi_tier_architecture"
+
+destroy_if_initialized() {
+  local stack_dir="$1"
+  if [[ -d "${stack_dir}/.terraform" ]]; then
+    terraform -chdir="${stack_dir}" destroy -auto-approve -no-color >/dev/null 2>&1 || true
+  fi
+}
+
+cleanup_lab05() {
+  destroy_if_initialized "${LAB05_DIR}/30_compute"
+  destroy_if_initialized "${LAB05_DIR}/20_database"
+  destroy_if_initialized "${LAB05_DIR}/10_networking"
+  destroy_if_initialized "${LAB05_DIR}/00_bootstrap"
+  rm -f "${LAB05_DIR}/30_compute/app_deployment.json" \
+    "${LAB05_DIR}/shared_params/bootstrap.json" \
+    "${LAB05_DIR}/shared_params/network.json" \
+    "${LAB05_DIR}/shared_params/database.json"
+  rmdir "${LAB05_DIR}/shared_params" >/dev/null 2>&1 || true
+}
+trap cleanup_lab05 EXIT INT TERM
 
 echo "================================================================================"
 echo "🏛️ RUNNING MASTER TEST SUITE: TRUE MASTERY OF TERRAFORM LABS"
@@ -11,68 +32,69 @@ echo "==========================================================================
 # Lab 01
 echo ""
 echo "▶️ [1/5] Executing Lab 01: Core Primitives & Engine Tracing..."
-cd "${LABS_DIR}/lab_01_core_primitive_and_trace"
-chmod +x verify.sh
-./verify.sh
+"${LABS_DIR}/lab_01_core_primitive_and_trace/verify.sh"
 
 # Lab 02
 echo ""
 echo "▶️ [2/5] Executing Lab 02: Modular DAG & Graph Visualization..."
-cd "${LABS_DIR}/lab_02_modular_dag_and_graph_visualization"
-chmod +x verify.sh
-./verify.sh
+"${LABS_DIR}/lab_02_modular_dag_and_graph_visualization/verify.sh"
 
 # Lab 03
 echo ""
 echo "▶️ [3/5] Executing Lab 03: Remote State & Distributed Mutex Concurrency Locking..."
-cd "${LABS_DIR}/lab_03_remote_state_and_concurrency_locking"
-chmod +x verify.sh
-./verify.sh
+"${LABS_DIR}/lab_03_remote_state_and_concurrency_locking/verify.sh"
 
 # Lab 04
 echo ""
 echo "▶️ [4/5] Executing Lab 04: Break It to Learn It Failure Engineering..."
-cd "${LABS_DIR}/lab_04_break_it_to_learn_it"
-chmod +x verify.sh
-./verify.sh
+"${LABS_DIR}/lab_04_break_it_to_learn_it/verify.sh"
 
 # Lab 05 Multi-Tier Execution
 echo ""
 echo "▶️ [5/5] Executing Lab 05: Production Multi-Tier Enterprise Architecture..."
-cd "${LABS_DIR}/lab_05_production_multi_tier_architecture"
-mkdir -p shared_params
+mkdir -p "${LAB05_DIR}/shared_params"
 
 echo "  ├─► Deploying Tier 00: Bootstrap..."
-cd 00_bootstrap
-terraform init -no-color
-terraform apply -auto-approve -no-color
-cd ..
+terraform -chdir="${LAB05_DIR}/00_bootstrap" init -no-color
+terraform -chdir="${LAB05_DIR}/00_bootstrap" apply -auto-approve -no-color
 
 echo "  ├─► Deploying Tier 10: Networking..."
-cd 10_networking
-terraform init -no-color
-terraform apply -auto-approve -no-color
-cd ..
+terraform -chdir="${LAB05_DIR}/10_networking" init -no-color
+terraform -chdir="${LAB05_DIR}/10_networking" apply -auto-approve -no-color
 
 echo "  ├─► Deploying Tier 20: Database..."
-cd 20_database
-terraform init -no-color
-terraform apply -auto-approve -no-color
-cd ..
+terraform -chdir="${LAB05_DIR}/20_database" init -no-color
+set +e
+terraform -chdir="${LAB05_DIR}/20_database" plan \
+  -var='db_instance_class=db.t3.micro' \
+  -no-color >/dev/null 2>&1
+invalid_db_status=$?
+set -e
+if [[ "${invalid_db_status}" -eq 0 ]]; then
+  echo "Database input validation unexpectedly accepted db.t3.micro." >&2
+  exit 1
+fi
+terraform -chdir="${LAB05_DIR}/20_database" apply -auto-approve -no-color
 
 echo "  ├─► Deploying Tier 30: Compute..."
-cd 30_compute
-terraform init -no-color
-terraform apply -auto-approve -no-color
-cd ..
+terraform -chdir="${LAB05_DIR}/30_compute" init -no-color
+terraform -chdir="${LAB05_DIR}/30_compute" apply -auto-approve -no-color
+
+for contract in bootstrap.json network.json database.json; do
+  if [[ ! -s "${LAB05_DIR}/shared_params/${contract}" ]]; then
+    echo "Expected shared contract ${contract} is missing or empty." >&2
+    exit 1
+  fi
+done
+if [[ ! -s "${LAB05_DIR}/30_compute/app_deployment.json" ]]; then
+  echo "Expected compute manifest is missing or empty." >&2
+  exit 1
+fi
 
 echo "  └─► Cleaning up Lab 05 Multi-Tier Stacks in reverse order..."
-cd 30_compute && terraform destroy -auto-approve -no-color && cd ..
-cd 20_database && terraform destroy -auto-approve -no-color && cd ..
-cd 10_networking && terraform destroy -auto-approve -no-color && cd ..
-cd 00_bootstrap && terraform destroy -auto-approve -no-color && cd ..
-rm -rf shared_params
+cleanup_lab05
+trap - EXIT INT TERM
 
 echo "================================================================================"
-echo "🎉 ALL 5 HANDS-ON BREAKDOWN LABS PASSED 100% CLEANLY!"
+echo "All five local labs passed with assertions and cleanup."
 echo "================================================================================"
