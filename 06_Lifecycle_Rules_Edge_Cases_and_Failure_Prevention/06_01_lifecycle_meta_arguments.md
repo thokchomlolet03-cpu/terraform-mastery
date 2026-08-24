@@ -1,47 +1,93 @@
-# 06.01 Lifecycle Meta-Arguments: Engine-Level Execution Overrides 🎛️
+# 06.01 Lifecycle rules as graph constraints
 
-> **"Lifecycle meta-arguments customize how the Terraform engine executes CRUD operations on a per-resource basis, providing fail-safes and zero-downtime mechanisms."**
+> Lifecycle rules alter planning and graph traversal; they do not override remote
+> uniqueness, capacity, dependency, health, or recovery constraints.
 
----
+## Why this matters
 
-## 1. The 4 Core Lifecycle Directives
+Lifecycle settings are often taught as switches for safety or zero downtime. In
+reality, they change a plan under specific conditions and can create new failure
+modes. Correct use begins with the remote system's constraints and a reviewed plan.
 
-The `lifecycle {}` block contains four primary directives:
+## Learning outcomes
+
+After this lesson, you should be able to:
+
+- explain `create_before_destroy`, `prevent_destroy`, `ignore_changes`, and
+  `replace_triggered_by` as planning rules;
+- predict important propagation and configuration-removal behavior;
+- identify unique-name, quota, dependency, and health constraints;
+- distinguish change suppression from ownership design;
+- verify lifecycle effects in a saved plan.
+
+## Analogy: changing railway routing rules
+
+A dispatcher can require a replacement train to arrive before retiring the old
+one, block a planned retirement, or let another operator control one section. The
+rules alter scheduling but cannot create another platform or guarantee passengers
+have transferred.
+
+### Where the analogy breaks
+
+Terraform lifecycle behavior is encoded into an operation graph and state. In
+particular, `create_before_destroy` can propagate to dependencies. Most lifecycle
+settings are not retained when their configuration disappears, so deleting a block
+also deletes protections such as `prevent_destroy` from the next configuration.
+
+## First-principles reconstruction
+
+### Inputs
+
+- provider-planned create, update, replace, or delete actions;
+- literal lifecycle settings processed before general expression evaluation;
+- dependency edges and state-recorded lifecycle behavior;
+- remote uniqueness, capacity, quota, and availability constraints.
+
+### Constraints
+
+`create_before_destroy` requires old and new objects to coexist and may propagate
+to dependencies. `prevent_destroy` rejects a planned destruction only while the
+rule remains in configuration. `ignore_changes` ignores selected arguments during
+update planning but still considers them during create. `replace_triggered_by`
+references managed resources or their attributes, not arbitrary plain values.
+
+### Transformation
+
+Terraform incorporates lifecycle rules while constructing its operation graph.
+They can reverse replacement order, reject a plan, suppress selected update diffs,
+or add replacement triggers. The provider still defines whether a direct argument
+change is updatable or replace-only.
+
+### Outputs
+
+The plan is the evidence: it shows whether an object updates, replaces, deletes,
+or is blocked. Availability remains a system property involving coexistence,
+health checks, traffic routing, data migration, and rollback.
+
+## Execution model
 
 ```mermaid
 flowchart TD
-    subgraph Lifecycle Directives
-        A["create_before_destroy = true<br/>(Inverts destroy-then-create to achieve zero downtime)"]
-        B["prevent_destroy = true<br/>(Engine circuit breaker preventing accidental deletions)"]
-        C["ignore_changes = [...]<br/>(Decouples attributes modified out-of-band/by autoscaling)"]
-        D["replace_triggered_by = [...]<br/>(Forces resource recreation when upstream changes)"]
-    end
+    P["Provider-planned change"] --> L["Apply lifecycle graph rules"]
+    L --> CBD["Change replacement order"]
+    L --> PD["Reject destruction"]
+    L --> IC["Suppress selected update differences"]
+    L --> RT["Add replacement trigger"]
+    CBD --> R["Review constraints and saved plan"]
+    PD --> R
+    IC --> R
+    RT --> R
 ```
 
----
-
-## 2. Deep Dive: `create_before_destroy` (Zero-Downtime Replacements)
-
-When an immutable attribute changes (e.g. EC2 AMI, Auto Scaling launch template):
-
-### Default Behavior (Destroy-then-Create):
-1. Calls `HTTP DELETE` on existing resource.
-2. **Downtime window begins.**
-3. Calls `HTTP POST` to create replacement resource.
-4. If `POST` fails $\implies$ Complete service outage.
-
-### With `create_before_destroy = true`:
-1. Calls `HTTP POST` to create replacement resource with new name/ID.
-2. Waits for health checks to pass.
-3. Updates upstream load balancer target groups.
-4. Calls `HTTP DELETE` on old resource.
-5. **Downtime = 0 seconds.**
+## Worked example
 
 ```hcl
-resource "aws_launch_template" "asg_template" {
-  name_prefix   = "web-template-"
-  image_id      = var.new_ami_id
-  instance_type = "t3.micro"
+resource "random_id" "release" {
+  byte_length = 4
+
+  keepers = {
+    version = var.release_version
+  }
 
   lifecycle {
     create_before_destroy = true
@@ -49,80 +95,53 @@ resource "aws_launch_template" "asg_template" {
 }
 ```
 
-> [!WARNING]
-> If a resource uses a **static unique name** (e.g. `name = "prod-db"` instead of `name_prefix = "prod-db-"`), `create_before_destroy` will fail with an `AlreadyExists` API error because the cloud provider will refuse to create a second resource with the same name before the first is destroyed.
+Changing the keeper plans replacement, and the lifecycle rule requests creation
+before destruction. This demonstrates ordering, not service availability.
 
----
+Important boundaries:
 
-## 3. Deep Dive: `prevent_destroy` (The Emergency Circuit Breaker)
+- `prevent_destroy` is a last guard, not backup or authorization policy.
+- Removing a protected resource block can still plan destruction because the rule
+  is no longer present.
+- `ignore_changes = all` means Terraform can create and destroy the object but will
+  not propose updates; that is a major ownership decision.
+- Use `terraform_data` when a plain value needs resource-like replacement triggers.
 
-Prevents accidental destruction of critical stateful assets (databases, production VPCs, storage buckets):
+## Safe experiment
 
-```hcl
-resource "aws_db_instance" "production_database" {
-  allocated_storage = 500
-  engine            = "aurora-postgresql"
-  instance_class    = "db.r6g.2xlarge"
+1. Apply the local `random_id` example.
+2. Change the release version and save a plan.
+3. Inspect replacement order in human and JSON plan output.
+4. Add `prevent_destroy` and observe the rejected replacement.
+5. Restore the configuration and destroy the local resource.
 
-  lifecycle {
-    prevent_destroy = true
-  }
-}
-```
+## Failure laboratory
 
-### Engine Behavior:
-If an engineer runs `terraform destroy` or removes this block from code:
-- Terraform Core halts during the **plan phase** before any network calls:
-```
-Error: Instance cannot be destroyed
-  Resource aws_db_instance.production_database has lifecycle.prevent_destroy set,
-  but the plan calls for this resource to be destroyed.
-```
+Design a resource name that cannot coexist, then explain why
+`create_before_destroy` cannot satisfy the remote uniqueness constraint. Use a
+local mock or written plan; do not create paid cloud resources.
 
----
+## Retrieval questions
 
-## 4. Deep Dive: `ignore_changes` (Decoupling Out-of-Band Dynamics)
+1. What does `create_before_destroy` guarantee, and what does it not guarantee?
+2. Why can it affect dependencies?
+3. Why can removing a block bypass `prevent_destroy`?
+4. When does `ignore_changes` still consider an argument?
+5. What may appear in `replace_triggered_by`?
 
-Some attributes are modified legitimately by external cloud systems (e.g., AWS Auto Scaling adjusting `desired_capacity`, or AWS adding default system tags).
+## Teach-back prompt
 
-```hcl
-resource "aws_autoscaling_group" "web_asg" {
-  min_size         = 2
-  max_size         = 10
-  desired_capacity = 2
+Review a proposed database replacement and explain lifecycle ordering, coexistence,
+data migration, traffic cutover, validation, rollback, and recovery separately.
 
-  lifecycle {
-    ignore_changes = [
-      desired_capacity, # Ignore changes made by CloudWatch Alarm scaling policies
-      tags["Environment"]
-    ]
-  }
-}
-```
+## Official sources
 
-To ignore all attribute changes (managing creation only):
-```hcl
-lifecycle {
-  ignore_changes = all
-}
-```
+- [`lifecycle` reference](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle)
+- [Resource behavior](https://developer.hashicorp.com/terraform/language/resources)
+- [`terraform_data`](https://developer.hashicorp.com/terraform/language/resources/terraform-data)
+- [Plan JSON representation](https://developer.hashicorp.com/terraform/internals/json-format)
 
----
+## Website storyboard
 
-## 5. Deep Dive: `replace_triggered_by` (Terraform 1.2+)
-
-Forces a resource to be recreated whenever a referenced resource or attribute changes:
-
-```hcl
-resource "aws_instance" "web" {
-  ami           = "ami-12345"
-  instance_type = "t3.micro"
-
-  lifecycle {
-    # Recreate EC2 instance whenever user_data cloud-init script changes:
-    replace_triggered_by = [
-      terraform_data.bootstrap_script.output
-    ]
-  }
-}
-```
+Create a replacement timeline with uniqueness, quota, health, and dependency
+toggles. The learner sees why ordering alone cannot promise zero downtime.

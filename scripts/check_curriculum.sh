@@ -21,6 +21,10 @@ rewritten_lessons=(
   "05_State_Management_Locking_and_Drift/05_02_remote_backends_and_distributed_mutex_locking.md"
   "05_State_Management_Locking_and_Drift/05_03_state_drift_and_refresh_mechanics.md"
   "05_State_Management_Locking_and_Drift/05_04_secrets_in_state_and_security.md"
+  "06_Lifecycle_Rules_Edge_Cases_and_Failure_Prevention/06_01_lifecycle_meta_arguments.md"
+  "06_Lifecycle_Rules_Edge_Cases_and_Failure_Prevention/06_02_the_destruct_and_recreate_trap.md"
+  "06_Lifecycle_Rules_Edge_Cases_and_Failure_Prevention/06_03_non_atomic_failures_and_tainted_resources.md"
+  "06_Lifecycle_Rules_Edge_Cases_and_Failure_Prevention/06_04_dependency_graphs_and_depends_on.md"
 )
 
 required_patterns=(

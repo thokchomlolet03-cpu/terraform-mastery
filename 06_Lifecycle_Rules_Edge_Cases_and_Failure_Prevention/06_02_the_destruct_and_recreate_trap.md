@@ -1,65 +1,142 @@
-# 06.02 The "Destroy-and-Recreate" Trap & Schema ForceNew Traps 💥⚠️
+# 06.02 Reading and governing replacement plans
 
-> **"The number one cause of unintended production outages caused by Terraform is failing to recognize the `ForceNew` destructive replacement indicator (`-/+`) in a `terraform plan` output."**
+> Replacement is a planned delete-and-create pair whose order and impact must be
+> evaluated from the plan, provider documentation, and system architecture.
 
----
+## Why this matters
 
-## 1. How to Read Terraform Plan Symbols Like a Senior Engineer
+Resource replacement is sometimes harmless and sometimes catastrophic. A static
+list of supposedly immutable cloud arguments becomes stale as providers and APIs
+change. A durable skill is detecting replacement mechanically and evaluating the
+specific object's data, dependencies, traffic, recovery, and ownership.
 
-In `terraform plan`, symbols indicate the exact CRUD action planned:
+## Learning outcomes
 
-| Symbol in Plan | Technical Meaning | Danger Level | API Calls Dispatched |
-| :---: | :--- | :---: | :--- |
-| `+` | **Create**: Resource does not exist; will be created. | 🟢 Low | `HTTP POST` |
-| `~` | **Update in-place**: Mutable attributes modified; physical ID preserved. | 🟡 Medium | `HTTP PATCH` / `PUT` |
-| `-` | **Destroy**: Resource will be deleted from cloud. | 🔴 High | `HTTP DELETE` |
-| `-/+` or `+/-` | **Replace**: **DESTROY AND RECREATE** | 🚨 **EXTREME** | `HTTP DELETE` followed by `HTTP POST` |
+After this lesson, you should be able to:
 
----
+- recognize create, update, delete, and both replacement orderings;
+- inspect machine-readable plan actions;
+- identify the provider-planned attribute that requires replacement;
+- assess stateful and stateless replacement differently;
+- define approval evidence for destructive production plans.
 
-## 2. Anatomy of a Destructive Plan Output
+## Analogy: replacing a bridge span
 
-```text
-Terraform will perform the following actions:
+An engineering plan may replace one span. The notation alone does not reveal
+whether traffic can use a temporary span, whether utilities cross it, or whether
+the old structure contains irreplaceable historical material.
 
-  # aws_instance.api_server must be replaced
--/+ resource "aws_instance" "api_server" {
-      ~ ami                  = "ami-0123456789" -> "ami-0987654321" # forces replacement
-      ~ id                   = "i-0a1b2c3d4e5f6g7h8" -> (known after apply)
-      ~ private_ip           = "10.0.1.50" -> (known after apply)
-        instance_type        = "t3.medium"
-        # (12 unchanged attributes hidden)
-    }
+### Where the analogy breaks
 
-Plan: 1 to add, 0 to change, 1 to destroy.
+Terraform plan symbols are UI summaries, not direct HTTP calls. A provider may use
+multiple API requests, polling, and intermediate objects. Replacement can be
+requested by provider planning, `-replace`, `replace_triggered_by`, or lifecycle
+conditions rather than a single legacy `ForceNew` flag.
+
+## First-principles reconstruction
+
+### Inputs
+
+- a saved non-speculative plan;
+- provider version and resource documentation;
+- plan JSON action arrays and before/after values;
+- dependency, data, traffic, quota, and recovery architecture;
+- environment-specific approval policy.
+
+### Constraints
+
+Replacement creates a new remote identity and removes an old one, but ordering can
+differ. Sensitive plan data must be protected. Search text is insufficient as a
+policy gate because output wording can change and not every impact appears as
+“forces replacement.”
+
+### Transformation
+
+Terraform and the provider determine the action. Reviewers identify every delete
+and replacement, classify criticality, verify coexistence and recovery, and approve
+the exact saved plan. Automation should evaluate the documented JSON plan format
+rather than screen-scraping terminal text.
+
+### Outputs
+
+In JSON plan output, common action arrays include:
+
+| Actions | Meaning |
+| --- | --- |
+| `["create"]` | Create |
+| `["update"]` | Update in place |
+| `["delete"]` | Delete |
+| `["delete", "create"]` | Replace: destroy then create |
+| `["create", "delete"]` | Replace: create then destroy |
+| `["no-op"]` | No operation |
+
+## Execution model
+
+```mermaid
+flowchart LR
+    S["Saved plan"] --> J["terraform show -json"]
+    J --> D["Enumerate delete and replace actions"]
+    D --> C["Classify state, traffic, dependencies, quota"]
+    C --> E{"Evidence sufficient?"}
+    E -->|No| X["Reject or redesign"]
+    E -->|Yes| A["Approve exact plan artifact"]
 ```
 
-### Notice the Words: `# forces replacement`
-When the provider schema marks an attribute as `ForceNew: true`, modifying it in HCL forces Core to plan a total teardown of the physical resource.
+## Worked example
 
----
+```bash
+terraform plan -out=tfplan
+terraform show tfplan
+terraform show -json tfplan > tfplan.json
+```
 
-## 3. Real-World Immutable Attributes Across Major Providers
+Treat both artifacts as sensitive. A production gate should enumerate addresses
+whose `change.actions` include `delete`, then require stronger approval for stateful
+or externally consumed resources.
 
-| Resource | Argument That Triggers `ForceNew` Destruction | Business Impact |
-| :--- | :--- | :--- |
-| `aws_subnet` | `cidr_block` | Deletes entire subnet; crashes all VMs & databases in that subnet. |
-| `aws_db_instance` | `kms_key_id` (Changing encryption key) | Drops and deletes the production database. |
-| `aws_kms_key` | `key_usage` or `customer_master_key_spec` | Destroys cryptographic key; renders all encrypted data unrecoverable. |
-| `aws_s3_bucket` | `bucket` (Bucket name) | Destroys existing bucket with all stored customer data. |
-| `google_compute_subnetwork` | `ip_cidr_range` (reducing range) | Destroys Google Cloud subnet. |
+Review questions:
 
----
+- Can old and new objects coexist under naming and quota rules?
+- Where does durable data live, and is recovery tested?
+- Which dependents will receive a new identity or endpoint?
+- How is traffic shifted and health verified?
+- What happens if creation succeeds but cutover or deletion fails?
 
-## 4. Production Outage Prevention Checklist
+## Safe experiment
 
-Before running `terraform apply` in production:
-1. **Never run with `--auto-approve`** in manual production environments.
-2. **Search plan for `forces replacement`**:
-   ```bash
-   terraform plan -out=tfplan
-   terraform show tfplan | grep -i "forces replacement"
-   ```
-3. **If replacement is required**:
-   - Check if `create_before_destroy = true` is declared.
-   - If managing stateful data (RDS/EBS/S3), take manual snapshots or create new resources in parallel and migrate traffic with DNS before tearing down the old resource.
+1. Use a local `random_id` keeper change to create a replacement plan.
+2. Save the plan and inspect its JSON action array.
+3. Toggle `create_before_destroy` and compare ordering.
+4. Add a dependent local file and inspect unknown values and dependencies.
+5. Destroy all local resources.
+
+## Failure laboratory
+
+Write a deliberately incomplete approval rule that searches only for
+`forces replacement`. Test it against JSON action arrays and explain which deletes
+or replacement sources it misses. Replace it with structured evaluation.
+
+## Retrieval questions
+
+1. What do the two replacement action orderings mean?
+2. Why are plan symbols not HTTP verb guarantees?
+3. Which mechanisms can request replacement?
+4. Why is plan JSON better for an automated policy gate?
+5. What additional evidence is needed for a stateful replacement?
+
+## Teach-back prompt
+
+Present a replacement plan to a change board, separating Terraform actions,
+provider behavior, service impact, data recovery, and rollback evidence.
+
+## Official sources
+
+- [`terraform plan`](https://developer.hashicorp.com/terraform/cli/commands/plan)
+- [`terraform show`](https://developer.hashicorp.com/terraform/cli/commands/show)
+- [JSON change representation](https://developer.hashicorp.com/terraform/internals/json-format#change-representation)
+- [Lifecycle replacement ordering](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#create_before_destroy)
+
+## Website storyboard
+
+Build a plan-review console that highlights action arrays and asks learners to
+approve or reject based on statefulness, coexistence, traffic, and recovery facts.
