@@ -1,0 +1,24 @@
+# Terraform working directories and local state can contain infrastructure IDs,
+# credentials, and machine-specific paths. Keep provider dependency lockfiles.
+**/.terraform/
+**/terraform.tfstate
+**/terraform.tfstate.*
+**/*.tfplan
+**/crash.log
+**/crash.*.log
+
+# Generated files produced by the local learning labs.
+**/server_manifest.json
+**/lock_test_output.json
+**/app_config.json
+**/production_manifest.txt
+**/compute_topology.json
+**/app_deployment.json
+**/shared_params/
+**/proc1.log
+**/proc2.log
+**/dag_graph.png
+
+# Locally built custom-provider executables.
+11_Peak_Mastery_Custom_Provider_Development/lab_custom_go_provider/bin/
+11_Peak_Mastery_Custom_Provider_Development/lab_custom_go_provider/terraform-provider-dummy
