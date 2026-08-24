@@ -13,6 +13,10 @@ rewritten_lessons=(
   "03_The_Reconciliation_Engine_and_State_Machine/03_01_three_way_merge_algorithm.md"
   "03_The_Reconciliation_Engine_and_State_Machine/03_02_provider_crud_contract.md"
   "03_The_Reconciliation_Engine_and_State_Machine/03_03_dag_parallel_execution_and_concurrency.md"
+  "04_HCL_Language_Grammar_and_Expressions/04_01_hcl_grammar_blocks_and_schema.md"
+  "04_HCL_Language_Grammar_and_Expressions/04_02_meta_arguments_and_dynamic_blocks.md"
+  "04_HCL_Language_Grammar_and_Expressions/04_03_variable_precedence_and_validation.md"
+  "04_HCL_Language_Grammar_and_Expressions/04_04_advanced_data_structures_matrix_and_safe_eval.md"
 )
 
 required_patterns=(

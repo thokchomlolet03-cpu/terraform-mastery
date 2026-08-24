@@ -1,114 +1,154 @@
-# 04.03 Variable Precedence Hierarchy & Custom Validations ⚖️✅
+# 04.03 Module inputs, type constraints, and validation
 
-> **"When multiple files, environment variables, and CLI flags supply values for the same variable, Terraform resolves collisions using a strict mathematical priority order. Memorizing this order is vital for both the Associate Exam and production CI/CD debugging."**
+> A module interface is trustworthy when value origin, accepted shape, failure
+> timing, and error behavior are explicit.
 
----
+## Why this matters
 
-## 1. The Variable Precedence Hierarchy (Highest to Lowest)
+Terraform can receive the same root input from several sources. It can also check
+an input, an assumption before operating, a guarantee after reading or changing an
+object, or a non-blocking health assertion. Mixing those mechanisms produces
+surprising precedence and validation timing.
 
-When resolving the value of a variable `var.environment`, Terraform evaluates sources in this exact descending order:
+## Learning outcomes
+
+After this lesson, you should be able to:
+
+- resolve root-module variable precedence;
+- distinguish root variable assignment from child-module arguments;
+- design precise collection and structural type constraints;
+- choose variable validation, precondition, postcondition, or `check`;
+- predict whether a failed condition blocks or warns.
+
+## Analogy: a typed contract with layered amendments
+
+A contract defines accepted fields and rules. Later, authorized amendments can
+override earlier defaults according to a published precedence order. Inspections
+then check assumptions before work and guarantees after work.
+
+### Where the analogy breaks
+
+Terraform root-variable sources are merged by CLI rules, while child modules
+receive arguments directly from their caller. Unknown values can defer some
+conditions. A failed postcondition cannot roll back operations already completed,
+and a failed `check` assertion reports a warning rather than blocking the run.
+
+## First-principles reconstruction
+
+### Inputs
+
+For Terraform CLI root modules, precedence from highest to lowest is:
+
+1. `-var` and `-var-file` options in command-line order, and HCP Terraform values;
+2. `*.auto.tfvars` and `*.auto.tfvars.json` in lexical order;
+3. `terraform.tfvars.json`;
+4. `terraform.tfvars`;
+5. `TF_VAR_name` environment variables;
+6. the variable's `default` value.
+
+Child modules receive values from arguments in their parent module block; they do
+not independently load the root module's `.tfvars` files.
+
+### Constraints
+
+Type constraints convert compatible values and reject incompatible shapes.
+Primitive types are `string`, `number`, and `bool`; collection types include
+`list`, `set`, and `map`; structural types include `tuple` and `object`. Optional
+object attributes can provide defaults at the interface boundary.
+
+### Transformation
+
+Terraform selects a root input by precedence, converts it to the declared type,
+runs variable validations, evaluates preconditions when their information is
+available, evaluates postconditions after planning/applying or reading, and runs
+checks at the end of plan/apply.
+
+### Outputs
+
+- Variable validation and failed preconditions stop relevant operations.
+- Failed postconditions stop downstream work but do not undo completed changes.
+- Failed `check` assertions produce warnings and allow the operation to continue.
+- Error messages should state the violated rule and how to correct it.
+
+## Execution model
 
 ```mermaid
-flowchart TD
-    A["1. CLI Flags (-var or -var-file) ──► HIGHEST PRIORITY"] --> B["2. *.auto.tfvars or *.auto.tfvars.json (Alphabetical)"]
-    B --> C["3. terraform.tfvars.json"]
-    C --> D["4. terraform.tfvars"]
-    D --> E["5. Environment Variables (TF_VAR_name)"]
-    E --> F["6. Default Value declared in variable block ──► LOWEST PRIORITY"]
+flowchart LR
+    S["Select highest-precedence input"] --> T["Convert to declared type"]
+    T --> V["Variable validation"]
+    V --> P["Plan values"]
+    P --> PRE["Preconditions when known"]
+    PRE --> OP["Read or apply operation"]
+    OP --> POST["Postconditions"]
+    POST --> C["Non-blocking checks"]
 ```
 
-```
-================================================================================
-                    VARIABLE PRECEDENCE PRIORITY ORDER
-================================================================================
-  1. CLI Flags:                  -var="env=prod" or -var-file="prod.tfvars"
-  2. Auto-loaded files:          *.auto.tfvars / *.auto.tfvars.json (lexical order)
-  3. JSON default vars:          terraform.tfvars.json
-  4. HCL default vars:           terraform.tfvars
-  5. Environment Variables:      TF_VAR_env="prod"
-  6. In-code Default:            variable "env" { default = "dev" }
-================================================================================
-```
-
-### Critical Exam Trap Scenario:
-If `terraform.tfvars` sets `environment = "staging"` and an environment variable `export TF_VAR_environment="production"` is set:
-- **Result**: `environment` will resolve to **`"staging"`** because `terraform.tfvars` (Priority 4) overrides environment variables (Priority 5).
-
----
-
-## 2. Type Constraints: Primitive & Structural Types
-
-Variables in HCL support strict type checking:
+## Worked example
 
 ```hcl
-variable "database_config" {
+variable "service" {
   type = object({
-    instance_class    = string
-    allocated_storage = number
-    multi_az          = bool
-    backup_retention  = optional(number, 7) # Terraform 1.3+ optional attribute with default
-    allowed_cidrs     = list(string)
+    name     = string
+    replicas = number
+    labels   = optional(map(string), {})
   })
-  
-  description = "Strongly typed database configuration object"
-}
-```
-
----
-
-## 3. Custom Validations, Preconditions & Postconditions
-
-### 1. Variable Input Validation (`validation` block):
-Enforces guardrails on variable inputs before the DAG is even built:
-
-```hcl
-variable "vpc_cidr" {
-  type        = string
-  description = "The CIDR block for the VPC"
 
   validation {
-    condition     = can(cidrnetmask(var.vpc_cidr)) && endswith(var.vpc_cidr, "/16")
-    error_message = "The vpc_cidr must be a valid IPv4 CIDR block with a /16 prefix (e.g. 10.0.0.0/16)."
+    condition     = var.service.replicas >= 1 && var.service.replicas <= 10
+    error_message = "service.replicas must be between 1 and 10, inclusive."
   }
 }
 ```
 
-### 2. Lifecycle Preconditions & Postconditions (Terraform 1.2+):
-Guarantees preconditions before a resource is touched, and asserts postconditions on computed attributes after provisioning:
+The object type documents the complete input shape. The validation expresses a
+domain rule that the number type alone cannot capture.
 
-```hcl
-resource "aws_instance" "web" {
-  ami           = "ami-0123456789abcdef0"
-  instance_type = "t3.micro"
+Choose the narrowest mechanism:
 
-  lifecycle {
-    # Checked BEFORE creating/updating resource
-    precondition {
-      condition     = contains(["t3.micro", "t3.small"], var.instance_type)
-      error_message = "Only burstable t3 instances are permitted in this environment."
-    }
+| Need | Mechanism |
+| --- | --- |
+| Reject a malformed module argument | Variable validation |
+| Verify an assumption before a block operates | Precondition |
+| Verify a guarantee produced by a resource/data source | Postcondition |
+| Observe broader health without blocking the operation | `check` block |
 
-    # Checked AFTER the cloud API returns attributes
-    postcondition {
-      condition     = self.public_ip != ""
-      error_message = "The provisioned EC2 instance must have an allocated public IP address."
-    }
-  }
-}
-```
+## Safe experiment
 
-### 3. Continuous Validation with `check` Blocks (Terraform 1.5+):
-Monitors assertions across infrastructure without blocking provisioning:
+1. Create a local configuration with a variable default.
+2. Set conflicting values through `TF_VAR_`, `terraform.tfvars`, an auto file,
+   and `-var`; predict the selected value before each plan.
+3. Add the object constraint and test a compatible conversion and an invalid value.
+4. Add a precondition and a local-only `check` assertion; compare error and warning.
+5. Remove temporary files and environment variables.
 
-```hcl
-check "health_check_endpoint" {
-  data "http" "status" {
-    url = "https://${aws_lb.web.dns_name}/healthz"
-  }
+## Failure laboratory
 
-  assert {
-    condition     = data.http.status.status_code == 200
-    error_message = "The application load balancer returned a non-200 status code."
-  }
-}
-```
+Set the same value in `a.auto.tfvars` and `z.auto.tfvars`. Predict which wins,
+confirm the lexical-order rule, then delete both files. Never place secrets in this
+experiment.
+
+## Retrieval questions
+
+1. Which root-variable source has the highest precedence in Terraform CLI?
+2. How does a child module receive its variable values?
+3. What is the difference between collection and structural types?
+4. Which validation mechanism should represent an assumption versus a guarantee?
+5. Which failed condition warns instead of blocking?
+
+## Teach-back prompt
+
+Diagnose a variable whose observed value differs from its default, then choose the
+correct validation layer for input syntax, a resource prerequisite, a produced
+guarantee, and an external health signal.
+
+## Official sources
+
+- [Input variables and precedence](https://developer.hashicorp.com/terraform/language/values/variables)
+- [Type constraints](https://developer.hashicorp.com/terraform/language/expressions/type-constraints)
+- [Validate configuration](https://developer.hashicorp.com/terraform/language/validate)
+- [Custom conditions](https://developer.hashicorp.com/terraform/language/expressions/custom-conditions)
+
+## Website storyboard
+
+Build a precedence stack where learners add conflicting sources and reveal the
+winner. Follow it with a validation timeline showing blocking errors and warnings.

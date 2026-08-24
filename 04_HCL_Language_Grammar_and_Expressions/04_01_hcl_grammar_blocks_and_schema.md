@@ -1,94 +1,134 @@
-# 04.01 HCL Grammar Anatomy, Schema Handshakes & Core Blocks 📐
+# 04.01 Terraform language: syntax, context, and schema
 
-> **"HashiCorp Configuration Language (HCL) is not JSON or YAML. It is a strictly typed, declarative configuration language designed specifically for deterministic graph evaluation."**
+> HCL supplies arguments, blocks, and expressions; Terraform and its providers
+> define what those constructs mean in each context.
 
----
+## Why this matters
 
-## 1. The HCL Structural Anatomy
+A file can be valid HCL but invalid Terraform, and a Terraform resource block can
+be structurally valid while violating its provider schema. Separating syntax from
+context makes diagnostics easier to classify and prevents memorizing an outdated
+list of supposedly universal block types.
 
-Every Terraform file (`.tf`) is composed of four fundamental structural primitives:
+## Learning outcomes
+
+After this lesson, you should be able to:
+
+- distinguish HCL native syntax from the Terraform language;
+- identify block types, labels, arguments, nested blocks, and expressions;
+- distinguish Terraform Core schemas from provider-defined schemas;
+- classify parsing, context, type, and provider-schema diagnostics;
+- explain what `fmt`, `validate`, and `providers schema` each establish.
+
+## Analogy: grammar and specialist forms
+
+Grammar determines whether a sentence is structurally readable. A specialist
+form then defines which fields exist, what each field means, and which values are
+acceptable. Correct grammar does not make an invented field valid.
+
+### Where the analogy breaks
+
+Terraform expressions can reference values and create dependency edges; ordinary
+forms do not. Some schemas come from Terraform Core and others from provider
+plugins. Validation can also be deferred when a value is unknown until planning or
+apply.
+
+## First-principles reconstruction
+
+### Inputs
+
+- UTF-8 `.tf` files using Terraform's HCL-based native syntax;
+- the Terraform version and its built-in block schemas;
+- installed provider plugins and their schemas;
+- expression contexts containing variables, locals, resources, and functions.
+
+### Constraints
+
+An argument has a name and an expression. A block has a type, zero or more labels,
+and a body. The enclosing context decides which arguments and nested blocks are
+legal. Resource-type arguments are defined by the selected provider version.
+
+### Transformation
+
+Terraform parses source syntax, decodes blocks according to their context, obtains
+provider schemas where required, evaluates expressions as far as their values are
+known, and emits diagnostics for invalid structure, references, types, or schema
+content.
+
+### Outputs
+
+The result may be formatted source, diagnostics, a decoded configuration ready for
+planning, or machine-readable provider schema data. None of these alone proves
+that credentials, permissions, quotas, or remote behavior will succeed at apply.
+
+## Execution model
+
+```mermaid
+flowchart LR
+    T["Source text"] --> H{"Valid HCL syntax?"}
+    H -->|No| P["Parse diagnostic"]
+    H -->|Yes| C{"Allowed Terraform context?"}
+    C -->|No| D["Decode/context diagnostic"]
+    C -->|Yes| S{"Matches Core/provider schema?"}
+    S -->|No| E["Schema/type diagnostic"]
+    S -->|Yes| V["Configuration available to plan"]
+```
+
+## Worked example
 
 ```hcl
-# 1. Block Type   2. Label 1 (Type)   3. Label 2 (Identifier)
-resource          "aws_instance"      "web_server" {
-  
-  # 4. Argument Key   5. Argument Value (Expression)
-  ami                 = "ami-0c55b159cbfafe1f0"
-  instance_type       = "t3.micro"
-  
-  tags = {
-    Environment = "Production"
-    ManagedBy   = "Terraform"
-  }
+resource "local_file" "lesson" {
+  filename = "${path.module}/lesson.txt"
+  content  = upper("terraform language")
 }
 ```
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│ Block Type: Defines the role within the engine (resource, provider...) │
-├────────────────────────────────────────────────────────────────────────┤
-│ Block Label 1: The resource type registered in the Provider Schema     │
-├────────────────────────────────────────────────────────────────────────┤
-│ Block Label 2: The local logical address in the DAG (web_server)       │
-├────────────────────────────────────────────────────────────────────────┤
-│ Arguments: Key-Value assignments mapping to Provider API parameters    │
-└────────────────────────────────────────────────────────────────────────┘
-```
+- `resource` is the block type.
+- `local_file` and `lesson` are labels required by the resource-block schema.
+- `filename` and `content` are arguments defined for `local_file` by the provider.
+- `upper("terraform language")` is an expression returning a string.
+- `${path.module}` is a reference evaluated in Terraform's expression context.
 
----
+Top-level constructs evolve. Learn their individual contracts—such as
+`terraform`, `provider`, `resource`, `data`, `variable`, `locals`, `output`,
+`module`, `check`, `import`, `moved`, and `removed`—rather than asserting a fixed
+number of “foundational blocks.”
 
-## 2. The 6 Foundational Block Types
+## Safe experiment
 
-Terraform defines 6 primary block types (+ `locals` and `module`):
+1. In Lab 01, run `terraform fmt -check` and `terraform validate`.
+2. Add a syntax error and classify the diagnostic; restore the file.
+3. Add an unknown argument to a `local_file` resource and classify that diagnostic.
+4. Run `terraform providers schema -json` and locate the real `local_file` schema.
+5. Restore the lab and run its verifier.
 
-```mermaid
-flowchart TD
-    subgraph Core Configuration
-        B1["terraform {}<br/>(Engine settings, required versions, backend)"]
-        B2["provider {}<br/>(Authentication credentials, target region)"]
-    end
+## Failure laboratory
 
-    subgraph Data & Resources
-        B3["resource {}<br/>(Managed infrastructure: CRUD lifecycle)"]
-        B4["data {}<br/>(Read-only queries to external infrastructure)"]
-    end
+Place a valid-looking argument in the wrong block context. Predict whether parsing
+or schema decoding rejects it. Record the diagnostic language, then restore the
+configuration.
 
-    subgraph Parameters & I/O
-        B5["variable {}<br/>(Parameterized inputs passed into root/module)"]
-        B6["output {}<br/>(Extracted return values written to state)"]
-        B7["locals {}<br/>(Internal intermediate evaluated expressions)"]
-        B8["module {}<br/>(Calls to external reusable child packages)"]
-    end
-```
+## Retrieval questions
 
-### Detailed Breakdown of the 6 Foundational Blocks:
+1. How can valid HCL still be invalid Terraform configuration?
+2. Who defines the arguments of `local_file`?
+3. What is the difference between an argument and a resource attribute?
+4. What does `terraform validate` not prove about remote infrastructure?
+5. Why is a fixed count of Terraform block types a fragile teaching device?
 
-| Block Type | Primary Purpose | API Network Interaction |
-| :--- | :--- | :--- |
-| **`terraform {}`** | Configures minimum CLI versions, required provider version constraints, and backend storage settings. | None (Local execution setup). |
-| **`provider {}`** | Configures cloud credentials (e.g. AWS profile, GCP credentials JSON), endpoint URLs, and default tags. | Authenticates with the remote cloud API. |
-| **`resource {}`** | Declares target infrastructure that Terraform is responsible for managing across its entire lifecycle. | Dispatches `Create()`, `Update()`, `Delete()` API calls. |
-| **`data {}`** | Queries infrastructure created outside Terraform or by another stack (read-only lookup). | Dispatches `Read()` (`HTTP GET`) only. |
-| **`variable {}`** | Exposes input parameters to customize deployments per environment (dev/prod). | None (Engine input evaluation). |
-| **`output {}`** | Exposes computed attributes (e.g. allocated public IP or RDS endpoint) to the CLI or parent modules. | None (Extracts values from `.tfstate`). |
+## Teach-back prompt
 
----
+Annotate one resource block and explain every token by syntax role, Terraform
+context, schema owner, expression result, and possible dependency.
 
-## 3. Schema Handshake: How Core Validates Code Locally 🤝
+## Official sources
 
-When you write an invalid argument (e.g., `invalid_attribute = 123` inside an `aws_instance` block), how does Terraform catch it without calling AWS?
+- [Terraform configuration syntax](https://developer.hashicorp.com/terraform/language/syntax/configuration)
+- [Expressions](https://developer.hashicorp.com/terraform/language/expressions)
+- [Resource block reference](https://developer.hashicorp.com/terraform/language/block/resource)
+- [`terraform providers schema`](https://developer.hashicorp.com/terraform/cli/commands/providers/schema)
 
-```mermaid
-sequenceDiagram
-    autonumber
-    participant Core as Terraform Core
-    participant Plugin as AWS Provider Binary
+## Website storyboard
 
-    Core->>Plugin: gRPC Call: GetProviderSchema()
-    Plugin-->>Core: Returns Schema: { aws_instance: { ami: string (Required), ... } }
-    Core->>Core: Validates AST against Provider Schema
-    Note over Core: "invalid_attribute" is not in schema!<br/>Execution halts instantly with local error.
-```
-
-- Every provider binary ships with a compiled schema defining every argument's type constraint, required/optional status, and whether changing it requires recreation (`ForceNew`).
-- This makes `terraform validate` virtually instantaneous and functional completely offline.
+Create an interactive block annotator. Clicking source tokens highlights syntax,
+context, schema ownership, expression type, and dependency role in separate colors.

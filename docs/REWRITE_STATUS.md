@@ -9,7 +9,7 @@ sources, bounds its analogy, includes a visual model, and has a safe experiment.
 | 01 — Automation and control-plane foundations | Rewritten | Run content check and learner teach-back |
 | 02 — Core architecture and internals | Rewritten | Run graph and provider-boundary teach-backs |
 | 03 — Planning, provider lifecycle, and execution | Rewritten | Complete unknown-value, replacement, and concurrency experiments |
-| 04 — Language and expressions | Legacy — review required | Verify language terminology, types, expansion, and validation behavior |
+| 04 — Language, identity, types, and expressions | Rewritten | Complete address-stability and validation-timing experiments |
 | 05 — State, locking, and drift | Legacy — review required | Make backend-specific behavior explicit and update locking guidance |
 | 06 — Lifecycle and failures | Legacy — review required | Verify replacement, deposed objects, partial apply, and `taint` guidance |
 | 07 — Refactoring and import | Legacy — review required | Prefer declarative migration and add recovery prerequisites |
@@ -21,6 +21,6 @@ sources, bounds its analogy, includes a visual model, and has a safe experiment.
 
 ## Migration order
 
-Rewrite in dependency order: 04 → 05 → 06 → 07 → 10 → 08 → 11 → 09.
+Rewrite in dependency order: 05 → 06 → 07 → 10 → 08 → 11 → 09.
 Treat Module 12 independently because pricing and product limits require a fresh
 verification immediately before use or publication.
