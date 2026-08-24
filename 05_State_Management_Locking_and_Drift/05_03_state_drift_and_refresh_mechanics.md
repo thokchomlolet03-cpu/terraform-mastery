@@ -1,76 +1,129 @@
-# 05.03 State Drift, Refresh Mechanics & Out-of-Band Modifications 🌪️🔄
+# 05.03 Drift, refresh, and reconciliation decisions
 
-> **"State drift is the inevitable divergence between your recorded state file and live cloud reality caused by manual console tweaks, external automations, or direct API modifications."**
+> Refresh observes managed objects; a plan then shows whether configuration will
+> restore, accept, ignore, replace, or otherwise respond to the observed difference.
 
----
+## Why this matters
 
-## 1. How Configuration Drift Occurs
+Not every external change is unwanted drift. Autoscaling, provider-computed
+attributes, incident actions, and shared ownership may be intentional. Terraform
+can detect differences, but humans must decide whether configuration or the remote
+system represents the desired outcome.
 
-In enterprise cloud environments, drift occurs via three primary vectors:
+## Learning outcomes
 
-1. **Manual Web Console Modifications**: An engineer logs into the AWS console at 2:00 AM to handle an outage, manually increasing security group permissions or scaling an instance size.
-2. **External Cloud Control Plane Services**: Cloud autoscaling groups modify instance counts dynamically, or AWS automatically rotates RDS certificates.
-3. **Out-of-Band Disasters**: An engineer accidentally deletes a subnet or bucket directly via the AWS CLI.
+After this lesson, you should be able to:
 
+- distinguish observed difference from undesired drift;
+- explain refresh during normal planning;
+- use refresh-only mode for an intentional state update;
+- evaluate restore, codify, import, ignore, or transfer-ownership responses;
+- explain the risks of `-refresh=false` and routine resource targeting.
+
+## Analogy: inventory reconciliation after a night shift
+
+A morning manager compares the approved inventory plan, last night's ledger, and
+a physical count. A difference may be theft, spoilage, or an authorized emergency
+transfer. Counting detects the difference; policy decides the response.
+
+### Where the analogy breaks
+
+Provider reads can normalize values, omit inaccessible details, or return computed
+attributes. Remote systems may change between refresh and apply. Terraform manages
+only its recorded objects and does not discover every unbound object automatically.
+
+## First-principles reconstruction
+
+### Inputs
+
+- configuration intent and lifecycle rules;
+- prior state bindings and attributes;
+- provider reads of current managed objects;
+- ownership policy and evidence for out-of-band changes;
+- planning mode and refresh options.
+
+### Constraints
+
+Normal planning refreshes managed objects by default. `-refresh=false` trades
+freshness for fewer reads and can produce an incomplete or incorrect plan.
+Refresh-only mode proposes state/output changes but does not rewrite configuration.
+
+### Transformation
+
+Terraform reads each managed object as needed, updates its working state, and asks
+providers to plan against configuration. Operators classify each difference and
+choose a response: restore configuration, codify the accepted change, import or
+move ownership, use narrowly justified `ignore_changes`, or remove management.
+
+### Outputs
+
+A normal plan proposes remote actions to align managed objects with configuration.
+A refresh-only plan proposes state and root-output updates to match remote objects
+without proposing remote-object mutations. Applying refresh-only may still leave a
+future normal plan if configuration does not express the accepted outcome.
+
+## Execution model
+
+```mermaid
+flowchart TD
+    O["Observed difference after refresh"] --> I{"Was it intended?"}
+    I -->|No| R["Review plan to restore configuration"]
+    I -->|Yes| W{"Who should own the value?"}
+    W -->|Terraform| C["Update configuration, then plan"]
+    W -->|External system| B["Redesign boundary or narrow ignore_changes"]
+    W -->|State record only| RO["Review and apply refresh-only"]
+    C --> P["Normal reviewed apply"]
 ```
-State Divergence:
-┌──────────────────────┐          Out-of-Band Change          ┌──────────────────────┐
-│  Recorded .tfstate   │ ───────────────────────────────────► │  Live Cloud Reality  │
-│  (port: 80 only)     │                                      │  (port 80 + 22 open) │
-└──────────────────────┘                                      └──────────────────────┘
-```
 
----
+## Worked example
 
-## 2. The Mechanics of Automatic Refresh
+For a locally managed file:
 
-Whenever you execute a standard `terraform plan` or `terraform apply`:
+1. Apply `content = "approved"`.
+2. Manually change the file to `emergency`.
+3. Run `terraform plan` and observe the proposed response.
+4. Decide whether `approved` or `emergency` is desired.
+5. If accepting `emergency`, update configuration first and plan again.
 
-1. Terraform reads all resource IDs recorded in `terraform.tfstate`.
-2. It sends parallel read-only `Read()` gRPC calls (`HTTP GET` / `Describe*`) to the cloud endpoints.
-3. It updates its **in-memory** representation of reality ($R$).
-4. It compares your code ($D$) against this fresh reality ($R$).
+This keeps configuration as the reviewed expression of intent. Refresh-only is
+appropriate when the goal is specifically to update state and outputs to an
+intentional external change, with the consequence understood.
 
-```
-If reality changed out-of-band:
-  Terraform Plan detects:
-  ~ aws_security_group.web
-      ~ ingress: [80, 22] -> [80] (Reverts out-of-band modification back to code)
-```
+## Safe experiment
 
----
+1. Use a local-only resource from Lab 04.
+2. Predict its plan after an out-of-band edit and after out-of-band deletion.
+3. Run normal and refresh-only plans without applying either.
+4. Compare their intended outcomes.
+5. Restore through configuration and run the verifier.
 
-## 3. The Modern Solution: `terraform plan -refresh-only`
+## Failure laboratory
 
-What if someone changed a resource tag or attribute in the cloud, and you want your state file to record that change **without making any changes to the cloud infrastructure**?
+Run a plan with `-refresh=false` after changing the local object. Compare it with a
+normal plan and identify the stale assumptions. Do not combine this exercise with
+`-target` or use either option against shared infrastructure.
 
-```bash
-terraform plan -refresh-only
-```
+## Retrieval questions
 
-```
-Terraform will perform the following actions:
+1. Why is every external difference not automatically undesired drift?
+2. What does normal planning refresh by default?
+3. What does refresh-only mode change, and what does it not change?
+4. Why can the next normal plan differ after refresh-only apply?
+5. When is ownership redesign better than `ignore_changes`?
 
-  ~ resource "aws_instance" "web" {
-      ~ tags = {
-          + "CostCenter" = "Finance" # (Added manually in AWS Console)
-        }
-    }
+## Teach-back prompt
 
-Plan: 0 to add, 0 to change, 0 to destroy.
-Note: Objects have changed outside of Terraform. This plan proposes updating the state to match these changes.
-```
+Given a manual incident change, explain how you would preserve evidence, decide
+ownership, update configuration or state, and prevent an accidental reversal.
 
-When you run `terraform apply -refresh-only`, Terraform updates the `.tfstate` JSON file with the live cloud values while dispatching **zero mutating API calls (`POST`/`PUT`/`DELETE`) to AWS.**
+## Official sources
 
----
+- [`terraform plan` planning modes](https://developer.hashicorp.com/terraform/cli/commands/plan)
+- [Refresh-only tutorial](https://developer.hashicorp.com/terraform/tutorials/state/refresh)
+- [`ignore_changes`](https://developer.hashicorp.com/terraform/language/meta-arguments/lifecycle#ignore_changes)
+- [Resource targeting caveats](https://developer.hashicorp.com/terraform/cli/commands/plan#resource-targeting)
 
-## 4. Disabling Refresh in Large Environments (`-refresh=false`)
+## Website storyboard
 
-In massive legacy architectures with 5,000+ resources:
-- Sending `HTTP GET` calls for all 5,000 resources can take 10–15 minutes and trigger cloud API throttling.
-- To execute a rapid targeted change without refreshing the whole state:
-  ```bash
-  terraform plan -refresh=false -target=aws_instance.hotfix
-  ```
-- **Warning**: Skipping refresh increases the risk of acting on stale state. Use sparingly only in emergency operations.
+Present an incident-change decision tree. Learners choose restore, codify, accept
+state, share ownership, or remove ownership and see the next normal plan.

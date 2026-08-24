@@ -17,6 +17,10 @@ rewritten_lessons=(
   "04_HCL_Language_Grammar_and_Expressions/04_02_meta_arguments_and_dynamic_blocks.md"
   "04_HCL_Language_Grammar_and_Expressions/04_03_variable_precedence_and_validation.md"
   "04_HCL_Language_Grammar_and_Expressions/04_04_advanced_data_structures_matrix_and_safe_eval.md"
+  "05_State_Management_Locking_and_Drift/05_01_state_file_internals.md"
+  "05_State_Management_Locking_and_Drift/05_02_remote_backends_and_distributed_mutex_locking.md"
+  "05_State_Management_Locking_and_Drift/05_03_state_drift_and_refresh_mechanics.md"
+  "05_State_Management_Locking_and_Drift/05_04_secrets_in_state_and_security.md"
 )
 
 required_patterns=(

@@ -1,97 +1,139 @@
-# 05.01 State File Internals & JSON Schema Architecture 💾🔍
+# 05.01 State as bindings and operational memory
 
-> **"The state file (`terraform.tfstate`) is not a cache that can be casually discarded. It is the authoritative relational database mapping logical HCL identifiers to immutable physical cloud IDs."**
+> Configuration expresses intent, remote systems hold objects, and Terraform state
+> records which resource instance is bound to which remote object plus the metadata
+> needed to manage it.
 
----
+## Why this matters
 
-## 1. Why State is Mathematically Mandatory
+Treating state as a disposable cache risks duplicate objects or lost management.
+Treating it as unquestionable cloud truth is also wrong: remote objects can drift,
+and refresh can update Terraform's view. The useful model is operational memory
+whose bindings must preserve a one-to-one relationship.
 
-Cloud APIs are stateless and unaware of HCL abstractions.
+## Learning outcomes
 
+After this lesson, you should be able to:
+
+- explain the primary purpose of state bindings;
+- distinguish configuration intent, prior state, and current remote data;
+- explain Terraform's one-resource-instance-to-one-object expectation;
+- inspect state through supported CLI and JSON interfaces;
+- recover disposable working data without casually deleting authoritative state.
+
+## Analogy: a property registry
+
+A registry links a legal parcel reference to a physical property and records
+metadata required to administer it. Losing the registry does not demolish the
+building, but it does break the trusted link used for future administration.
+
+### Where the analogy breaks
+
+Terraform state is a versioned implementation format, not a legal authority or a
+general asset inventory. It can be refreshed from providers, contains only what
+Terraform and providers record, and may include sensitive values. Its raw JSON is
+not a stable integration contract.
+
+## First-principles reconstruction
+
+### Inputs
+
+- resource-instance addresses from configuration;
+- remote-object identities returned or imported through providers;
+- attributes, dependency metadata, outputs, and provider-specific private data;
+- the selected workspace and backend.
+
+### Constraints
+
+Terraform expects each managed remote object to be bound to one resource instance.
+Concurrent or manual mutations must not create competing snapshots. State format
+can evolve, so direct parsing and editing create maintenance and corruption risk.
+
+### Transformation
+
+After successful lifecycle operations, Terraform records or updates bindings and
+object data. Refresh reads managed objects through providers and updates the
+working state used for planning. Supported state, import, moved, and removed
+operations change bindings deliberately.
+
+### Outputs
+
+A state snapshot supports later planning, dependency behavior, outputs, and
+resource-instance lookup. Local backends normally write `terraform.tfstate` and a
+backup; remote backends store authoritative state remotely and may keep only
+working metadata locally.
+
+## Execution model
+
+```mermaid
+flowchart LR
+    C["Configuration address"] --> B["State binding"]
+    B --> I["Remote object identity"]
+    API["Provider read of remote object"] --> W["Working state"]
+    B --> W
+    W --> P["Plan"]
+    C --> P
+    P --> A["Apply operations"]
+    A --> B
 ```
-+-------------------+                                +-------------------+
-| Logical Name:     |                                | Physical ID:      |
-| aws_instance.web  | ◄── [ terraform.tfstate ] ──► | i-08a9f3b4129b01  |
-+-------------------+                                +-------------------+
-```
 
-- If you write `resource "aws_instance" "web"` in your code, AWS only knows that a virtual machine with ID `i-08a9f3b4129b01` exists.
-- AWS does not know that this instance was named `"web"` in your editor.
-- Without `terraform.tfstate`, Terraform cannot determine if an existing instance belongs to your code or to another team, forcing it to recreate everything or fail with name collision errors.
+## Worked example
 
----
-
-## 2. Complete Schema Anatomy of `terraform.tfstate`
-
-```json
-{
-  "version": 4,
-  "terraform_version": "1.7.4",
-  "serial": 42,
-  "lineage": "e7b92a34-58f1-4c12-98ab-891029384756",
-  "outputs": {
-    "db_endpoint": {
-      "value": "db-prod.c8a1.us-east-1.rds.amazonaws.com:5432",
-      "type": "string",
-      "sensitive": true
-    }
-  },
-  "resources": [
-    {
-      "mode": "managed",
-      "type": "aws_db_instance",
-      "name": "primary",
-      "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
-      "instances": [
-        {
-          "schema_version": 2,
-          "attributes": {
-            "id": "db-prod-instance",
-            "allocated_storage": 100,
-            "engine": "postgres",
-            "engine_version": "15.4",
-            "instance_class": "db.r6g.xlarge",
-            "password": "SuperSecretDatabasePassword123!",
-            "port": 5432,
-            "tags": {
-              "Environment": "Production"
-            }
-          },
-          "sensitive_attributes": [
-            [
-              {
-                "type": "get_attr",
-                "value": "password"
-              }
-            ]
-          ],
-          "dependencies": [
-            "aws_security_group.db_sg",
-            "aws_subnet.db_private_1"
-          ]
-        }
-      ]
-    }
-  ],
-  "check_results": null
+```hcl
+resource "local_file" "lesson" {
+  filename = "${path.module}/state-lesson.txt"
+  content  = "state binds this address to this local object"
 }
 ```
 
----
+After apply, inspect through supported interfaces:
 
-## 3. Deep Dive into State Engine Metadata
+```bash
+terraform state list
+terraform state show local_file.lesson
+terraform show -json
+terraform output -json
+```
 
-### 1. `version` (Integer)
-The format version of the state schema (currently `4`). This allows newer Terraform binaries to automatically upgrade state format while maintaining backward compatibility.
+Use the JSON output formats documented for external consumption. Do not write
+automation against undocumented fields from raw state snapshots when a supported
+interface exists.
 
-### 2. `serial` (Monotonic Counter)
-A 64-bit integer incremented by 1 on every mutating write:
-- Protects against split-brain scenarios and out-of-order writes.
-- If Process A and Process B read `serial: 42`, and Process A writes back `serial: 43`, Process B's subsequent write attempt will be rejected by remote backends because the serial counter has advanced.
+## Safe experiment
 
-### 3. `lineage` (UUID)
-A globally unique identifier assigned when the state file is first created (`terraform init`).
-- Ensures that two completely unrelated projects do not accidentally overwrite each other's state files if they share a backend bucket.
+1. Apply the local-only example in a temporary directory.
+2. Record its Terraform address and operating-system path.
+3. Run `terraform state list` and `terraform state show`.
+4. Change the file manually and run `terraform plan` to observe refresh and drift.
+5. Apply or destroy the local object, then remove the temporary directory.
 
-### 4. `dependencies` (Dependency Tree)
-A list of upstream HCL addresses. When `terraform destroy` is executed, the state engine uses these dependency arrays to reconstruct the DAG in reverse order, ensuring child resources (like database instances) are destroyed before parent subnets or VPCs.
+## Failure laboratory
+
+Copy the directory without its state and run a plan. Observe that the existing
+file alone does not recreate the missing binding. Do not apply the duplicate plan;
+restore the original state and destroy normally.
+
+## Retrieval questions
+
+1. What is the primary purpose of Terraform state?
+2. Why is state neither a disposable cache nor perfect remote truth?
+3. What one-to-one invariant does Terraform expect?
+4. Which commands provide supported inspection interfaces?
+5. Why is direct raw-state editing dangerous?
+
+## Teach-back prompt
+
+Explain what remains in the remote system, what is lost operationally, and what
+must be reconstructed when a valid state snapshot is lost.
+
+## Official sources
+
+- [Terraform state](https://developer.hashicorp.com/terraform/language/state)
+- [Purpose of state](https://developer.hashicorp.com/terraform/language/state/purpose)
+- [`terraform state`](https://developer.hashicorp.com/terraform/cli/commands/state)
+- [JSON output format](https://developer.hashicorp.com/terraform/internals/json-format)
+
+## Website storyboard
+
+Animate a binding between configuration address and remote identity. Let learners
+remove configuration, state, or the remote object and predict the next plan.

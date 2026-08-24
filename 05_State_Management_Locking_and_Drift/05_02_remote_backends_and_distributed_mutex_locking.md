@@ -1,128 +1,141 @@
-# 05.02 Remote Backends & Distributed Mutex Concurrency Locking 🔒
+# 05.02 Remote backends and state locking
 
-> **"In a multi-engineer team, running Terraform with local state leads to immediate state corruption. Distributed Mutex Locking is the atomic safety mechanism that prevents race conditions and catastrophic split-brain state overwrites."**
+> A backend defines state storage and, when supported, locking behavior; locking
+> serializes writers but does not make an apply transactionally reversible.
 
----
+## Why this matters
 
-## 1. The Race Condition: What Happens Without State Locking?
+Team workflows need durable storage, access control, recovery, and protection from
+simultaneous writers. Backend capabilities differ and evolve. An architecture
+built around obsolete locking details can become both expensive and misleading.
 
-Imagine two engineers (or two automated CI/CD runners) running `terraform apply` simultaneously against the same un-locked state file:
+## Learning outcomes
+
+After this lesson, you should be able to:
+
+- distinguish remote storage, state locking, versioning, and encryption;
+- verify whether a selected backend supports locking;
+- configure current S3 lockfile-based locking;
+- explain why DynamoDB locking is now a migration concern, not the default design;
+- apply a safe `force-unlock` decision process.
+
+## Analogy: a library's single editing key
+
+Many people may read a catalog, but only the holder of an editing key may publish
+the next edition. Archive versions support recovery if the new edition is damaged.
+
+### Where the analogy breaks
+
+Terraform locks cover state operations supported by the backend, not all remote
+cloud actions by every actor. A process can create infrastructure and fail before
+finishing. Object versioning does not automatically choose the correct snapshot,
+and force-unlocking an active writer can create competing writers.
+
+## First-principles reconstruction
+
+### Inputs
+
+- backend type, configuration, credentials, and state location;
+- backend-specific locking capability and settings;
+- access policies, encryption, audit logging, and recovery controls;
+- a Terraform operation that may write state.
+
+### Constraints
+
+Not every backend supports locking. Terraform automatically locks for operations
+that can write state when the backend supports it. Disabling locking is unsafe when
+another writer may run. Backend credentials must not be hardcoded in configuration
+or passed in ways that persist them to `.terraform/` or plan artifacts.
+
+### Transformation
+
+Terraform acquires the backend lock, reads the latest state, performs the planned
+work, writes updated state as operations complete, and releases the lock. A second
+writer must wait or fail according to command options and backend behavior.
+
+### Outputs
+
+The backend stores the authoritative snapshot and lock metadata. Versioning or
+platform history can retain recoverable revisions. Logs should identify the actor,
+state location, operation, and time without exposing credentials or state content.
+
+## Execution model
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    actor Alice as Engineer Alice
-    participant State as Remote S3 State File (Serial: 10)
-    actor Bob as Engineer Bob
-
-    Alice->>State: Reads State (Serial: 10)
-    Bob->>State: Reads State (Serial: 10)
-    
-    Alice->>Alice: Applies changes (Creates RDS Database)
-    Alice->>State: Writes State (Serial: 11) - Records RDS ID
-    
-    Bob->>Bob: Applies changes (Creates S3 Bucket)
-    Bob->>State: Writes State (Serial: 11) - Overwrites Alice's Write!
-    
-    Note over State: CATASTROPHIC STATE CORRUPTION!<br/>Alice's RDS database exists in AWS but is deleted from State!<br/>Terraform now has orphaned, unmanaged production databases!
+    participant A as Runner A
+    participant B as Lock-capable backend
+    participant C as Runner B
+    A->>B: Acquire state lock
+    B-->>A: Lock granted
+    C->>B: Acquire state lock
+    B-->>C: Wait or fail with lock information
+    A->>B: Read and write state safely
+    A->>B: Release lock
+    C->>B: Retry acquisition
 ```
 
----
+## Worked example
 
-## 2. The Distributed Mutex Lock Solution (AWS S3 + DynamoDB)
-
-To prevent this, Terraform integrates with distributed key-value stores (e.g., AWS DynamoDB, GCP Cloud Storage Object Locking, HCP Terraform) to enforce a **Distributed Mutex Lock**:
-
-```mermaid
-sequenceDiagram
-    autonumber
-    actor Alice as Engineer Alice
-    participant Dynamo as DynamoDB (Lock Table)
-    participant S3 as S3 State Bucket
-    actor Bob as Engineer Bob
-
-    Alice->>Dynamo: PutItem with Condition: attribute_not_exists(LockID)
-    Dynamo-->>Alice: Lock Acquired! (MD5 Hash written to table)
-    
-    Bob->>Dynamo: PutItem with Condition: attribute_not_exists(LockID)
-    Dynamo-->>Bob: ConditionalCheckFailedException (HTTP 400)
-    Note over Bob: "Error: Error acquiring the state lock.<br/>Lock Info: ID=891ab2... Created by Alice."<br/>Bob's execution terminates immediately!
-    
-    Alice->>S3: Safely reads and writes new state (Serial: 11)
-    Alice->>Dynamo: DeleteItem (Release Lock)
-    Dynamo-->>Alice: Lock Released
-```
-
----
-
-## 3. The Lock Item Schema in DynamoDB
-
-When a lock is acquired, Terraform writes a JSON payload into the DynamoDB lock item:
-
-```json
-{
-  "LockID": "my-company-tfstate-bucket/production/app.tfstate-md5",
-  "Info": {
-    "ID": "e891b2c4-3a5f-4901-b210-91a2b3c4d5e6",
-    "Operation": "OperationTypeApply",
-    "Info": "",
-    "Who": "alice@macbook-pro.local",
-    "Version": "1.7.4",
-    "Created": "2026-08-24T03:30:00.128471Z",
-    "Path": "my-company-tfstate-bucket/production/app.tfstate"
-  }
-}
-```
-
----
-
-## 4. Production Backend Configuration: Standard Architecture
+Current Terraform supports S3 lockfile-based state locking:
 
 ```hcl
 terraform {
-  required_version = ">= 1.5.0"
-
-  required_providers {
-    aws = {
-      source  = "hashicorp/aws"
-      version = "~> 5.0"
-    }
-  }
-
   backend "s3" {
-    bucket         = "prod-terraform-state-us-east-1-123456789012"
-    key            = "networking/vpc.tfstate"
-    region         = "us-east-1"
-    dynamodb_table = "terraform-state-lock-table"
-    encrypt        = true
+    bucket       = "example-terraform-state"
+    key          = "network/terraform.tfstate"
+    region       = "us-east-1"
+    encrypt      = true
+    use_lockfile = true
   }
 }
 ```
 
-### Critical Security & Durability Checklist for S3 Backends:
-1. **S3 Object Versioning**: Enabled (Allows rolling back state to any historical point if corrupted).
-2. **S3 Bucket Encryption**: Enabled (`SSE-KMS` or `AES-256`).
-3. **Block Public Access**: 100% enforced via S3 Bucket Policies.
-4. **MFA Delete**: Recommended for production root state buckets.
+The S3 backend documentation recommends bucket versioning for recovery. Grant
+least-privilege permissions to the state object and, when `use_lockfile` is true,
+the corresponding `.tflock` object. DynamoDB-based S3 locking is deprecated; use
+it only as documented during a compatibility migration from older Terraform
+versions.
 
----
+## Safe experiment
 
-## 5. Unlocking Deadlocked States (`force-unlock`)
+Use Lab 03's local-state concurrency simulation to observe contention without
+creating cloud resources.
 
-If a CI/CD runner crashes or loses power midway through an apply, the lock item in DynamoDB may remain orphaned, blocking all future runs:
+1. Read its scripts and predict which process holds the lock.
+2. Start the provided long-running operation.
+3. Run a second operation and capture the lock diagnostic.
+4. Let the first process finish naturally.
+5. Confirm the next operation succeeds and inspect state with Terraform commands.
 
-```
-Error: Error acquiring the state lock
-  Lock Info:
-    ID:        e891b2c4-3a5f-4901-b210-91a2b3c4d5e6
-    Path:      my-bucket/vpc.tfstate
-    Operation: OperationTypeApply
-    Who:       runner@github-actions
-```
+## Failure laboratory
 
-### Safe Remediation Procedure:
-1. Verify that the process/runner associated with the lock is truly dead and not currently modifying cloud resources.
-2. Force-release the lock using the specific lock UUID:
-   ```bash
-   terraform force-unlock e891b2c4-3a5f-4901-b210-91a2b3c4d5e6
-   ```
+Review a lock diagnostic and write a force-unlock checklist. The minimum gate is:
+identify the state path, lock ID, owner, operation, and runner; prove the holder is
+no longer active; preserve logs; obtain the required approval; then use the exact
+lock ID. Do not execute `force-unlock` merely because a run is slow.
+
+## Retrieval questions
+
+1. Which backend property prevents concurrent state writers?
+2. Why are encryption, versioning, and locking separate controls?
+3. What is the current recommended S3 locking option?
+4. Why does a state lock not make apply atomic?
+5. What evidence is required before force-unlocking?
+
+## Teach-back prompt
+
+Design a backend control set for a team and explain storage, locking, encryption,
+access, audit, recovery, and credential handling as separate decisions.
+
+## Official sources
+
+- [State locking](https://developer.hashicorp.com/terraform/language/state/locking)
+- [S3 backend and lockfile](https://developer.hashicorp.com/terraform/language/backend/s3)
+- [Backend configuration](https://developer.hashicorp.com/terraform/language/backend)
+- [`terraform force-unlock`](https://developer.hashicorp.com/terraform/cli/commands/force-unlock)
+
+## Website storyboard
+
+Simulate two runners competing for one state. Controls toggle locking, versioning,
+and an unsafe force-unlock so learners can distinguish each failure mode.
