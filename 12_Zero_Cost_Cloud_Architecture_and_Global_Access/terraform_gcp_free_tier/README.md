@@ -1,43 +1,73 @@
-# Module 12: GCP Always-Free Tier Terraform Stack ☁️🆓
+# Module 12 lab: cost-aware Google Cloud plan
 
-## 🎯 Architecture Purpose
-This directory contains a cost-conscious Terraform example that provisions an `e2-micro` Compute Engine virtual machine, custom VPC network, and firewall rules in an Always-Free-eligible region. It does not guarantee a $0 bill: billing-account eligibility, quotas, egress, IP-address usage, enabled services, and provider pricing still apply.
+## Purpose
 
----
+Study a guarded Compute Engine configuration and verify its default plan with a mocked provider. This lab does not promise a zero bill and its automated checks do not apply real infrastructure.
 
-## 🔒 Free-Tier Safeguard Rules Embedded in Code
+## Learning outcomes
 
-1. **`machine_type = "e2-micro"`**: Exactly 1 `e2-micro` instance per billing account is free across regions `us-central1`, `us-east1`, or `us-west1`.
-2. **`region` validation**: Enforces that only supported free-tier regions can be targeted.
-3. **`type = "pd-standard"` & `size = 30`**: Uses Standard Persistent Disk capped at 30 GB (SSD or Balanced disks will incur charges).
-4. **`network_tier = "STANDARD"`**: Uses Standard network routing.
-5. **No SSH by default**: HTTP is public for the hosting demonstration; an SSH rule is created only when `ssh_source_ranges` contains trusted CIDRs, and `0.0.0.0/0` is rejected.
+- Inspect Free Tier eligibility separately from adjacent billing meters.
+- Verify that public IPv4 and ingress are disabled by default.
+- Exercise region and CIDR validations.
+- Review an opt-in public plan without applying it.
+- Define evidence required before a real cloud change.
 
----
+## Cost and safety boundary
 
-## 🛠️ Usage Instructions
+`terraform test` uses a mocked Google provider and needs no credentials. `terraform validate` does not create resources. A real `terraform plan` can call Google APIs; a real `apply` can create billable resources and is outside automated curriculum validation.
 
-### 1. Initialize
+## Prerequisites
+
+- Terraform CLI compatible with the pinned provider
+- Network access for the first `terraform init`
+- Google credentials only for an explicitly authorized real plan/apply
+- Current official pricing and billing-console access before any apply
+
+## Predict before running
+
+Predict the number of VM access configurations and firewall resources in the default mocked plan. Then predict what changes when public IPv4 and an HTTP source range are enabled.
+
+## Procedure
+
 ```bash
 terraform init
-```
-
-### 2. Validate
-```bash
 terraform validate
+terraform test
 ```
 
-### 3. Plan & Apply
+Do not run `terraform apply` merely to complete this lab.
+
+## Expected evidence
+
+- Default plan: one `e2-micro` VM with a 30 GB `pd-standard` disk.
+- Default plan: no external IPv4 `access_config`.
+- Default plan: no HTTP or SSH firewall resource.
+- Invalid region and world-open SSH inputs are rejected.
+- Opt-in public test shows one access configuration and one HTTP rule.
+
+## Failure experiment
+
+Run the mocked opt-in test and enumerate the extra cost/security reviews it triggers. Look up current external IPv4 pricing; do not apply the plan.
+
+## Cleanup
+
+Mock tests maintain isolated in-memory state and attempt teardown. If you independently perform a real apply, you own immediate `terraform destroy`, state retention, billing verification, and checking for resources Terraform did not manage.
+
+## Automated verification
+
 ```bash
-terraform plan -var="gcp_project_id=YOUR_PROJECT_ID"
-terraform apply -var="gcp_project_id=YOUR_PROJECT_ID"
+terraform test
 ```
 
-To enable SSH for a trusted network, pass a specific CIDR (never a public-wide
-rule):
+Repository-wide validation runs this test without credentials. Real applies are intentionally excluded.
 
-```bash
-terraform apply \
-  -var="gcp_project_id=YOUR_PROJECT_ID" \
-  -var='ssh_source_ranges=["203.0.113.10/32"]'
-```
+## Official sources
+
+- [Google Cloud Free Tier](https://docs.cloud.google.com/free/docs/free-cloud-features)
+- [VPC and external IP pricing](https://cloud.google.com/vpc/network-pricing)
+- [Google provider](https://registry.terraform.io/providers/hashicorp/google/latest/docs)
+- [Terraform provider mocking](https://developer.hashicorp.com/terraform/language/tests/mocking)
+
+## Friction Hunter storyboard
+
+Display the default and public opt-in plans side by side. Highlight each new attack surface and billing meter, then require dated evidence before an apply control appears.

@@ -1,91 +1,105 @@
-# 12.01 GCP Zero-Cost ($0.00/Month) Architectural & Financial Breakdown 💰☁️
+# 12.01 Cost-bounded static hosting decisions
 
-> **"A senior cloud architect designs not only for scale and resilience, but for ruthless financial efficiency. Understanding the exact billing boundaries between GCP services separates true engineers from expensive operators."**
+> “Free tier” is an eligibility rule and quota, not a bill guarantee; choose architecture from current pricing, measured usage, and failure behavior.
 
----
+## Why this matters
 
-## 1. The Core Problem: The Hidden $18/Month GCP Static Hosting Trap
+The legacy lesson promised an exact zero bill. That claim ignored external IPv4 charges, traffic spikes, quota cadence, billing eligibility, DNS costs, optional services, taxes, and future price changes. Cost engineering requires a dated estimate and controls, not a slogan.
 
-Many engineers make a costly mistake when attempting to host a static website on Google Cloud Platform:
+## Learning outcomes
 
-```
-[Common Mistake Pipeline]
-Astro Static Site (dist/) 
-   ──► Upload to GCS Bucket ($0.00 - Free Tier Storage)
-   ──► Attach Custom Domain with HTTPS Certificate
-   ──► REQUIRES: Google Cloud Global External HTTP(S) Load Balancer (Classic or Modern)
-   ──► MINIMUM BILL: ~$18.25 / month (Forwarding Rule + Google Frontend Base Charge)
-```
+After this lesson, you should be able to:
 
-### Why GCS + Custom Domain Incurs Costs
-1. **Google Cloud Storage (GCS)** supports custom domain CNAME routing over unencrypted HTTP (`http://c.storage.googleapis.com`), but **cannot terminate custom SSL/TLS certificates natively**.
-2. To enable HTTPS (`https://yourdomain.com`), GCP requires a **Global External Application Load Balancer** with a backend bucket and Google-managed SSL certificate.
-3. GCP charges **$0.025 per hour for the first 5 forwarding rules**, resulting in:
-   $$\$0.025 \times 24 \text{ hours} \times 30.4 \text{ days} \approx \$18.25 \text{ / month}$$
-   This charge occurs even if your website receives **zero visits**.
+- compare GitHub Pages, Firebase Hosting, and Google Cloud load-balanced storage;
+- separate fixed, usage-based, and external costs;
+- calculate a bounded estimate from current official prices;
+- explain quota-exhaustion behavior and billing-plan differences;
+- define monitoring and an exit strategy before deployment.
 
----
+## Analogy: a mobile-data plan
 
-## 2. The Solution: The $0.00 Firebase Hosting on GCP Architecture
+A plan can include an allowance, but the bill depends on eligibility, measured usage, overage behavior, add-ons, and whether service stops or billing begins at the limit.
 
-Instead of raw GCS + Load Balancer, we leverage **Firebase Hosting (Spark Plan)**:
+### Where the analogy breaks
+
+Cloud systems combine many meters and products. A single architecture can incur storage, data transfer, IP, load-balancer, logging, build, DNS, and domain-registration charges under different accounts.
+
+## First-principles reconstruction
+
+### Inputs
+
+- built-site storage size and monthly transfer forecast;
+- domain, TLS, preview, CI, and availability requirements;
+- current regional prices, quotas, billing plan, and account eligibility;
+- failure preference: disable service, alert, cap eligible usage, or pay overage.
+
+### Constraints
+
+Prices and quotas are time-sensitive. A custom domain still has registrar/DNS costs outside hosting. Budget alerts do not stop Compute Engine or persistent-resource charges. Google's 2026 spend-cap preview covers only listed eligible services and explicitly excludes ongoing fixed usage.
+
+### Transformation
+
+For each option, enumerate every billable component, calculate baseline and traffic scenarios, model quota exhaustion, verify in the actual console, and record the evidence date.
+
+### Outputs
+
+A decision record names assumptions, monthly ranges, excluded costs, monitoring, ownership, quota behavior, and the date/source for every price.
+
+## Cost model
 
 ```mermaid
-flowchart TD
-    subgraph Google Cloud Global Edge Network
-        FirebaseCDN["Google Edge CDN (SSD Cached Worldwide)"]
-        AutoSSL["Google-Managed SSL/TLS (Auto-Renewing, $0.00)"]
-    end
-
-    subgraph User Interaction
-        Browser["Web Browser Anywhere<br/>(Laptop / Tablet / Phone)"]
-    end
-
-    subgraph Textbook Delivery
-        AstroBuild["Astro Static HTML/CSS/JS (dist/)"]
-    end
-
-    AstroBuild -->|firebase deploy| FirebaseCDN
-    FirebaseCDN <--> AutoSSL
-    Browser <-->|HTTPS (Zero Latency Edge)| FirebaseCDN
+flowchart LR
+    S["Site bytes"] --> T["Transfer scenarios"]
+    R["Requirements"] --> A["Candidate architecture"]
+    A --> M["All metered components"]
+    T --> M
+    M --> E["Dated estimate range"]
+    E --> G["Guardrails and monitoring"]
+    G --> D["Decision + exit plan"]
 ```
 
-### Firebase Hosting Free Tier (Spark Plan) Quotas:
-| Metric | Firebase Spark Plan Quota | Typical Astro Site Usage | Cost |
-| :--- | :--- | :--- | :--- |
-| **Storage** | 10 GB | ~25 MB | **$0.00** |
-| **Data Transfer (Egress)** | 10 GB / month (360 MB/day) | ~500 MB / month | **$0.00** |
-| **Custom Domains** | Unlimited with Free SSL | 1 Domain | **$0.00** |
-| **Global CDN Caching** | Included at all Google Edges | Included | **$0.00** |
-| **Fixed Hourly Fee** | **$0.00** (No Load Balancer required) | $0.00 | **$0.00** |
+## Current comparison snapshot
 
----
+As checked on 2026-08-24:
 
-## 3. The Access-Anywhere Execution Engine: Google Cloud Shell
+- Firebase Hosting's Spark pricing table lists 10 GB storage, 360 MB/day transfer, and custom-domain SSL. Its usage guide describes no-cost transfer up to 10 GB/month and says Spark sites are eventually disabled after exceeding the limit. Check the project console because cadence and enforcement matter.
+- Google Cloud global forwarding rules list $0.025 per hour for the first five, before data processing and other attached services. That is about `$0.025 × 730 = $18.25` for a 730-hour month, not a universal total.
+- GitHub Pages has separate eligibility, limits, and terms; evaluate it from its current official documentation when choosing it.
 
-Static web hosting cannot run bash test harnesses (`verify.sh`) or compile Go provider plugins. Provisioning a dedicated Compute Engine VM (e.g. `e2-standard-4`) would cost $50–$150/month.
+Firebase Hosting can be a good static-site option, but the correct conclusion is “within the documented no-cost quota under these assumptions,” not “guaranteed $0.00.”
 
-Instead, we use **Google Cloud Shell** (`shell.cloud.google.com`):
+## Safe experiment
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        Google Cloud Shell                              │
-│  - Ephemeral Debian Linux Container                                   │
-│  - 5 GB Persistent Home Directory (/home/username)                    │
-│  - Pre-installed: terraform, git, go, docker, gcloud                   │
-│  - Cost: EXACTLY $0.00 / month                                         │
-│  - Accessible via any web browser across the globe                     │
-└────────────────────────────────────────────────────────────────────────┘
-```
+1. Build the intended static site and measure `dist/` bytes.
+2. Estimate 1,000, 10,000, and 100,000 monthly page views from measured transfer per view.
+3. Compare those scenarios against current Firebase Hosting and alternative quotas.
+4. Record DNS/domain, CI, and optional-product costs separately.
+5. Make no deployment; produce a dated decision record first.
 
----
+## Failure laboratory
 
-## 4. Cost Comparison Matrix
+Assume a crawler increases transfer tenfold. Determine whether each platform disables the site, charges overage, or requires a plan change. Add rate, cache, monitoring, and rollback decisions without claiming they eliminate all cost risk.
 
-| Component | Traditional GCP Deployment | The Optimized Zero-Cost Architecture | Monthly Savings |
-| :--- | :--- | :--- | :--- |
-| **Static Web Hosting** | GCS Bucket + Global Load Balancer | **Firebase Hosting (Spark)** | **-$18.25** |
-| **SSL/TLS Certificate** | Commercial SSL or GLB Cert Fee | **Firebase Auto-SSL** | **$0.00** |
-| **Lab Execution VM** | Compute Engine `e2-medium` ($25/mo) | **Google Cloud Shell** | **-$25.00** |
-| **Cloud Provider Calls** | Provisioning Paid EC2/GCE Instances | **Mock Providers (`local`/`random`/Go)** | **-$10.00** |
-| **TOTAL MONTHLY BILL** | **~$53.25 / month** | **$0.00 / month** | **100% Free** |
+## Retrieval questions
+
+1. Why is free-tier eligibility not a bill guarantee?
+2. Which load-balancer charge creates a fixed baseline in the example?
+3. Why does quota cadence matter?
+4. Which costs exist outside the hosting platform?
+5. What must be dated in a cost decision record?
+
+## Teach-back challenge
+
+Defend one hosting option using measured site size, three traffic scenarios, every billable component, quota-exhaustion behavior, monitoring, and an exit plan.
+
+## Official sources
+
+- [Firebase pricing](https://firebase.google.com/pricing)
+- [Firebase Hosting usage, quotas, and pricing](https://firebase.google.com/docs/hosting/usage-quotas-pricing)
+- [Google Cloud Load Balancing pricing](https://cloud.google.com/load-balancing/pricing)
+- [Google Cloud spend-cap limitations](https://docs.cloud.google.com/billing/docs/how-to/budgets-spend-caps)
+- [Terraform plan review](https://developer.hashicorp.com/terraform/cli/commands/plan)
+
+## Friction Hunter storyboard
+
+Create a calculator with site size, views, cache assumptions, plan, and optional services. It shows fixed and variable meters, quota behavior, source date, and uncertainty rather than a single “free” badge.

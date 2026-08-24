@@ -14,6 +14,6 @@ output "vpc_network_id" {
 }
 
 output "ephemeral_public_ip" {
-  value       = google_compute_instance.free_tier_vm.network_interface[0].access_config[0].nat_ip
-  description = "Ephemeral public IP allocated to the VM."
+  value       = try(google_compute_instance.free_tier_vm.network_interface[0].access_config[0].nat_ip, null)
+  description = "Ephemeral public IPv4 when explicitly enabled; null by default. Public IPv4 has separate pricing."
 }

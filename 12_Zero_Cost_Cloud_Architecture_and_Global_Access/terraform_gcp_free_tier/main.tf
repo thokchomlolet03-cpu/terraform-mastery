@@ -3,7 +3,7 @@ terraform {
   required_providers {
     google = {
       source  = "hashicorp/google"
-      version = "~> 5.0"
+      version = "~> 7.43"
     }
   }
 }
@@ -14,13 +14,13 @@ provider "google" {
   zone    = var.zone
 }
 
-# 1. Custom VPC Network (Free)
+# A VPC has no standalone hourly fee, but attached networking services can.
 resource "google_compute_network" "free_tier_vpc" {
   name                    = "free-tier-vpc"
   auto_create_subnetworks = false
 }
 
-# 2. Custom Subnet in an Always-Free Region (us-central1, us-east1, or us-west1)
+# Restrict the example to regions currently listed for Compute Engine Free Tier.
 resource "google_compute_subnetwork" "free_tier_subnet" {
   name          = "free-tier-subnet"
   ip_cidr_range = "10.10.0.0/24"
@@ -28,7 +28,7 @@ resource "google_compute_subnetwork" "free_tier_subnet" {
   network       = google_compute_network.free_tier_vpc.id
 }
 
-# 3. Always-Free Tier Compute Engine Instance (e2-micro + pd-standard 30GB)
+# This shape is currently Free Tier-eligible, not a guarantee of a zero bill.
 resource "google_compute_instance" "free_tier_vm" {
   name         = var.instance_name
   machine_type = "e2-micro" # STRICT ALWAYS-FREE MACHINE TYPE
@@ -45,19 +45,31 @@ resource "google_compute_instance" "free_tier_vm" {
   network_interface {
     subnetwork = google_compute_subnetwork.free_tier_subnet.id
 
-    access_config {
-      network_tier = "STANDARD" # Free Standard Network Tier
+    # External IPv4 addresses assigned to VMs have separate hourly pricing.
+    # The cost-conscious default creates no public IPv4 address.
+    dynamic "access_config" {
+      for_each = var.enable_public_ipv4 ? [1] : []
+
+      content {
+        network_tier = "STANDARD"
+      }
     }
   }
 
   tags = ["http-server", "ssh-server"]
 
+  labels = {
+    purpose      = "terraform-learning"
+    cost_profile = "verify-before-apply"
+  }
+
   deletion_protection = false
 }
 
-# 4. Public HTTP is intentional for this web-hosting example. SSH is a separate,
-# opt-in rule so the default configuration does not expose administrative access.
+# HTTP and SSH are opt-in. With the defaults, the VM has no external IPv4 and
+# there are no ingress firewall rules created by this configuration.
 resource "google_compute_firewall" "allow_http" {
+  count   = var.enable_public_ipv4 && length(var.http_source_ranges) > 0 ? 1 : 0
   name    = "allow-free-tier-http"
   network = google_compute_network.free_tier_vpc.name
 
@@ -66,7 +78,7 @@ resource "google_compute_firewall" "allow_http" {
     ports    = ["80"]
   }
 
-  source_ranges = ["0.0.0.0/0"]
+  source_ranges = var.http_source_ranges
   target_tags   = ["http-server"]
 }
 

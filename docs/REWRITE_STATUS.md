@@ -17,9 +17,9 @@ sources, bounds its analogy, includes a visual model, and has a safe experiment.
 | 09 — Associate 004 | Rewritten | Recheck the official content list and exam policies before scheduling the exam |
 | 10 — Executable labs | Rewritten and asserted | Re-run `make labs` after changes to lessons, providers, or Terraform versions |
 | 11 — Provider development | Rewritten and asserted | Review Framework changelog before dependency upgrades; add real API acceptance tests before production use |
-| 12 — Cloud hosting examples | Time-sensitive — verify before use | Recheck prices, quotas, regions, and product availability |
+| 12 — Cost-aware cloud hosting | Rewritten and mocked | Recheck prices, quotas, regions, IP charges, and product availability immediately before use |
 
 ## Migration order
 
-The core curriculum and exam module are rewritten. Treat Module 12 independently
-because its cloud prices, quotas, regions, and product availability are time-sensitive.
+All modules are rewritten. Module 12 remains intentionally time-sensitive: recheck
+cloud prices, quotas, regions, and product availability immediately before use.

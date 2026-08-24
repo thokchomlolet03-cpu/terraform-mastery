@@ -1,112 +1,118 @@
-# 12.02 Step-by-Step Firebase Hosting Deployment & CI/CD Guide 🚀🌐
+# 12.02 Governed Firebase Hosting deployment
 
-> **"Deploy your interactive Astro textbook to Google's worldwide edge CDN in under 3 minutes with zero cloud bill."**
+> A safe static-site release binds a reviewed source revision to a reproducible build, preview evidence, least-privilege deployment identity, and observable rollback.
 
----
+## Why this matters
 
-## 1. Prerequisites
+Hosting is only the final step. A deployment can publish stale content, expose secrets, overwrite routing, exceed quota, or make a broken build live. Manual CLI use is useful for first setup; production publishing needs protected configuration and evidence.
 
-1. A free Google account (Gmail / Google Workspace).
-2. Node.js (v18+) installed locally.
-3. The Astro project at `/Users/lolet/my-tech-blog`.
+## Learning outcomes
 
----
+After this lesson, you should be able to:
 
-## 2. Local CLI Deployment Protocol
+- distinguish Firebase Hosting from Firebase App Hosting;
+- configure an Astro static build directory correctly;
+- test locally and use preview channels before live release;
+- establish CI using Firebase's supported GitHub integration;
+- verify domain, certificate, quota, and rollback state.
 
-### Step 1: Install the Firebase CLI
+## Analogy: publishing a new book edition
+
+The source revision is the manuscript, the build is typesetting, a preview is the proof copy, and live deployment is distribution. You keep the prior edition so a defective release can be withdrawn.
+
+### Where the analogy breaks
+
+A web deployment changes globally cached content and routing. DNS and certificate provisioning are asynchronous, previews have expiration, and usage quotas continue after publication.
+
+## First-principles reconstruction
+
+### Inputs
+
+- immutable website source and lock file;
+- known Node/package-manager versions and Astro build command;
+- Firebase project/site identity and `firebase.json`;
+- deployment identity, protected branch, quota plan, and domain ownership.
+
+### Constraints
+
+Firebase Hosting serves static assets; adding Functions, Cloud Run, or App Hosting introduces other products and pricing. Spark quota exhaustion can disable the site. Custom-domain certificate provisioning can take time and DNS ownership must be proven.
+
+### Transformation
+
+Install dependencies from the lock file, run quality gates, build `dist/`, serve or emulate locally, deploy a preview, approve the exact revision, then deploy only Hosting to the live channel.
+
+### Outputs
+
+Evidence includes source SHA, dependency/runtime versions, build result, preview URL, approval, live release ID/URL, domain certificate status, usage baseline, and rollback target.
+
+## Release model
+
+```mermaid
+sequenceDiagram
+    participant V as Protected VCS
+    participant C as CI
+    participant P as Preview channel
+    participant G as Approval gate
+    participant L as Live Hosting
+    V->>C: Immutable revision
+    C->>C: Install, test, build dist
+    C->>P: Preview deploy
+    P-->>G: URL + evidence
+    G-->>C: Approve revision
+    C->>L: Deploy Hosting only
+    L-->>V: Release result + URL
+```
+
+## First deployment
+
+From the actual Astro project root—not this curriculum repository:
+
 ```bash
-npm install -g firebase-tools
-# Verify installation:
-firebase --version
+corepack enable
+pnpm install --frozen-lockfile
+pnpm run build
+npx firebase-tools login
+npx firebase-tools init hosting
+npx firebase-tools emulators:start --only hosting
+npx firebase-tools deploy --only hosting
 ```
 
-### Step 2: Authenticate with Google
-```bash
-firebase login
-```
-*This opens your browser to securely authorize the Firebase CLI with your Google account.*
+Choose `dist` as the public directory. For a normal statically generated multi-page Astro site, do not configure a blanket single-page rewrite unless the application truly needs it. Review generated `firebase.json` and `.firebaserc` before commit.
 
-### Step 3: Initialize Firebase Hosting
-Inside `/Users/lolet/my-tech-blog`:
-```bash
-firebase init hosting
-```
-When prompted by the interactive wizard:
-1. **Project Selection**: Select `Create a new project` (or select an existing project). Give it a unique ID, e.g. `terraform-mastery-textbook`.
-2. **What do you want to use as your public directory?**: Type `dist` (Astro's build output folder).
-3. **Configure as a single-page app (rewrite all urls to /index.html)?**: Type `N` (No, Astro is a multi-page static site).
-4. **Set up automatic builds and deploys with GitHub?**: Type `Y` (Yes, to create automated GitHub Actions).
-5. **File dist/index.html already exists. Overwrite?**: Type `N` (No).
+For GitHub, use the current Firebase CLI workflow (`firebase init hosting:github`) and inspect every generated permission, secret, action reference, preview trigger, and live branch. Protect the live environment and avoid exposing deployment credentials to untrusted fork code. In higher-assurance environments, evaluate short-lived federation rather than long-lived service-account keys.
 
-### Step 4: Build & Deploy
-```bash
-# 1. Build the production static site with Pagefind search index:
-npm run build
+## Safe experiment
 
-# 2. Deploy to Google's Global Edge Network:
-firebase deploy --only hosting
-```
+1. Build the site and serve `dist/` locally.
+2. Check root, article, asset, 404, canonical URL, RSS, and search behavior.
+3. Initialize Hosting in a disposable Firebase project or carefully review with `--debug` only when authorized.
+4. Deploy a preview channel before live.
+5. Verify release history, then delete the preview and project if it was disposable.
 
-Upon completion, Firebase outputs your live global production URLs:
-```text
-✔  Deploy complete!
+## Failure laboratory
 
-Project Console: https://console.firebase.google.com/project/terraform-mastery-textbook/overview
-Hosting URL: https://terraform-mastery-textbook.web.app
-```
+Configure an incorrect public directory in a disposable setup. Observe the preview, correct it, and document which build assertion should prevent an empty or stale directory from reaching live.
 
----
+## Retrieval questions
 
-## 3. Automated Zero-Cost GitHub Actions CI/CD
+1. Why is `dist` the usual Astro Hosting directory?
+2. When is a single-page rewrite inappropriate?
+3. What should a preview prove?
+4. Which revision does approval authorize?
+5. What changes when dynamic services are added?
 
-To ensure every `git push` to your repository automatically builds and deploys the textbook:
+## Teach-back prompt
 
-1. In your GitHub repository settings, add the secret `FIREBASE_SERVICE_ACCOUNT_TERRAFORM_MASTERY_TEXTBOOK` (generated during `firebase init hosting`).
-2. The workflow file is located at `.github/workflows/firebase-hosting.yml`:
+Explain a Firebase release from source to rollback, including build reproducibility, preview, identity, protected live deploy, custom-domain provisioning, quota monitoring, and evidence.
 
-```yaml
-name: Deploy to Firebase Hosting on Push
+## Official sources
 
-on:
-  push:
-    branches:
-      - main
+- [Firebase Hosting quickstart](https://firebase.google.com/docs/hosting/quickstart)
+- [Test, preview, and deploy](https://firebase.google.com/docs/hosting/test-preview-deploy)
+- [Connect a custom domain](https://firebase.google.com/docs/hosting/custom-domain)
+- [Hosting usage and pricing](https://firebase.google.com/docs/hosting/usage-quotas-pricing)
+- [Terraform's core review workflow](https://developer.hashicorp.com/terraform/intro/core-workflow)
 
-jobs:
-  build_and_deploy:
-    runs-on: ubuntu-latest
-    steps:
-      - name: Checkout Code
-        uses: actions/checkout@v4
+## Website storyboard
 
-      - name: Set up Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: "npm"
-
-      - name: Install Dependencies
-        run: npm ci
-
-      - name: Build Static Site
-        run: npm run build
-
-      - name: Deploy to Firebase Hosting
-        uses: FirebaseExtended/action-hosting-deploy@v0
-        with:
-          repoToken: '${{ secrets.GITHUB_TOKEN }}'
-          firebaseServiceAccount: '${{ secrets.FIREBASE_SERVICE_ACCOUNT_TERRAFORM_MASTERY_TEXTBOOK }}'
-          channelId: live
-          projectId: terraform-mastery-textbook
-```
-
----
-
-## 4. Connecting a Custom Domain for Free
-
-1. Go to the [Firebase Console](https://console.firebase.google.com/).
-2. Navigate to **Hosting** $\rightarrow$ **Add Custom Domain**.
-3. Enter your domain (e.g. `terraform.yourdomain.com`).
-4. Add the provided DNS TXT/A records to your domain registrar (e.g. Cloudflare, Namecheap, Route53).
-5. Firebase automatically provisions and provisions a free SSL/TLS certificate via Let's Encrypt / Google Trust Services within minutes!
+Show a release conveyor from commit through build, local checks, preview, approval, live, domain TLS, monitoring, and rollback. Learners must attach evidence before each gate opens.

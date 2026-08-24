@@ -40,6 +40,10 @@ rewritten_lessons=(
   "09_Exam_Mastery_HashiCorp_Certified_Associate_004/09_03_comprehensive_practice_and_validation_questions.md"
   "11_Peak_Mastery_Custom_Provider_Development/11_01_plugin_framework_architecture.md"
   "11_Peak_Mastery_Custom_Provider_Development/11_02_writing_a_custom_go_provider.md"
+  "12_Zero_Cost_Cloud_Architecture_and_Global_Access/12_01_gcp_zero_cost_hosting_analysis.md"
+  "12_Zero_Cost_Cloud_Architecture_and_Global_Access/12_02_firebase_hosting_deployment_guide.md"
+  "12_Zero_Cost_Cloud_Architecture_and_Global_Access/12_03_cloud_shell_access_anywhere_workbook.md"
+  "12_Zero_Cost_Cloud_Architecture_and_Global_Access/12_04_meta_engineering_terraform_gcp_free_tier.md"
 )
 
 required_patterns=(
@@ -89,6 +93,7 @@ lab_readmes=(
   "10_Hands_On_Breakdown_Labs/lab_04_break_it_to_learn_it/README.md"
   "10_Hands_On_Breakdown_Labs/lab_05_production_multi_tier_architecture/README.md"
   "11_Peak_Mastery_Custom_Provider_Development/lab_custom_go_provider/README.md"
+  "12_Zero_Cost_Cloud_Architecture_and_Global_Access/terraform_gcp_free_tier/README.md"
 )
 
 lab_sections=(

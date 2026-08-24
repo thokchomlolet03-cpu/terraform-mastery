@@ -1,116 +1,110 @@
-# 12.04 Meta-Engineering: Provisioning GCP Always-Free Tier Infrastructure with Terraform 🏗️☁️
+# 12.04 Cost-aware Google Cloud Terraform planning
 
-> **"If you choose to manage real cloud infrastructure on Google Cloud, you must know the exact boundary lines of the Always-Free Tier to guarantee zero charges."**
+> Encode known eligibility constraints, keep billable features off by default, and still verify official pricing and the plan before every real apply.
 
----
+## Why this matters
 
-## 1. GCP Always-Free Tier Limits (Compute & Storage)
+An `e2-micro` VM can fit the Compute Engine Free Tier while attached resources still generate charges. The legacy example enabled an external IPv4 address that currently has a separate hourly price, exposed HTTP publicly, and claimed guaranteed zero charges.
 
-Google Cloud Platform offers a permanent **Always-Free Tier** (not the 90-day trial, but perpetually free):
+## Learning outcomes
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│                        GCP Always-Free Tier                            │
-│  - 1 non-preemptible e2-micro VM instance per month                   │
-│  - Regions: us-central1 (Iowa), us-east1 (S. Carolina), us-west1 (OR) │
-│  - 30 GB standard persistent disk (pd-standard) per month              │
-│  - 1 GB network egress per month to worldwide destinations             │
-│  - Standard VPC Network & Firewall Rules: $0.00                       │
-└────────────────────────────────────────────────────────────────────────┘
-```
+After this lesson, you should be able to:
 
-> [!CAUTION]
-> **Strict Boundaries to Avoid Incurring Charges:**
-> 1. **Machine Type**: Must be `e2-micro` (2 vCPUs, 1 GB memory). Setting `e2-small` or `e2-medium` will incur charges.
-> 2. **Regions**: Must be deployed in `us-central1`, `us-east1`, or `us-west1`. Other regions (like `europe-west1` or `asia-east1`) do NOT qualify for the free tier.
-> 3. **Disk Type**: Must be `pd-standard` (Standard Persistent Disk) up to 30 GB. Choosing `pd-ssd` or `pd-balanced` will incur charges.
-> 4. **IP Address**: An ephemeral external IPv4 address attached to a running `e2-micro` instance is free under standard tier networking.
+- describe current Compute Engine Free Tier eligibility at a high level;
+- identify adjacent billable resources such as external IPv4 and transfer;
+- use variable validation and private defaults as guardrails;
+- test the configuration with a mocked provider without credentials;
+- perform a cost and security review before an authorized apply.
 
----
+## Analogy: a discounted airline ticket
 
-## 2. Declarative HCL Architecture
+The base seat may qualify for a discount, while baggage, seat selection, transfers, and itinerary changes are separate charges. Eligibility must be checked at purchase time.
 
-The `terraform_gcp_free_tier/` sub-module defines an `e2-micro` instance, custom VPC, and security firewall rules that adhere 100% strictly to these rules:
+### Where the analogy breaks
 
-```hcl
-terraform {
-  required_version = ">= 1.5.0"
-  required_providers {
-    google = {
-      source  = "hashicorp/google"
-      version = "~> 5.0"
-    }
-  }
-}
+Cloud meters run continuously and can change through API operations, drift, traffic, or policy. Terraform guardrails cover only configuration paths they explicitly model.
 
-provider "google" {
-  project = var.gcp_project_id
-  region  = "us-central1"
-  zone    = "us-central1-a"
-}
+## First-principles reconstruction
 
-# 1. Custom VPC (Free)
-resource "google_compute_network" "free_tier_vpc" {
-  name                    = "free-tier-vpc"
-  auto_create_subnetworks = false
-}
+### Inputs
 
-# 2. Subnet in Free-Tier Region
-resource "google_compute_subnetwork" "free_tier_subnet" {
-  name          = "free-tier-subnet"
-  ip_cidr_range = "10.10.0.0/24"
-  region        = "us-central1"
-  network       = google_compute_network.free_tier_vpc.id
-}
+- project/billing eligibility and current Free Tier documentation;
+- region, machine hours, disk type/size, IP, transfer, image, and attached services;
+- Terraform plan and current provider schema;
+- security/access requirements and destruction plan.
 
-# 3. Always-Free e2-micro Virtual Machine
-resource "google_compute_instance" "free_tier_vm" {
-  name         = "free-tier-app-server"
-  machine_type = "e2-micro" # STRICT FREE-TIER CONSTRAINT
-  zone         = "us-central1-a"
+### Constraints
 
-  boot_disk {
-    initialize_params {
-      image = "debian-cloud/debian-12"
-      size  = 30             # STRICT 30GB STANDARD DISK LIMIT
-      type  = "pd-standard"  # MUST BE pd-standard (NOT pd-ssd)
-    }
-  }
+Current documentation lists eligible `e2-micro` usage across `us-west1`, `us-central1`, and `us-east1`, 30 GB-months of standard persistent disk, and limited outbound transfer. Eligibility is aggregated and subject to account/billing conditions. External IPv4 addresses on VMs have a separate hourly price with only a very small monthly free allowance.
 
-  network_interface {
-    subnetwork = google_compute_subnetwork.free_tier_subnet.id
+### Transformation
 
-    access_config {
-      // Ephemeral public IP (standard tier)
-      network_tier = "STANDARD"
-    }
-  }
+Validate eligible regions, fix the machine/disk shape, omit external IPv4 and ingress rules by default, generate a plan, inspect every resource and meter, obtain approval, monitor, and destroy when finished.
 
-  tags = ["http-server", "ssh-server"]
-}
+### Outputs
 
-# 4. Firewall Rule for Inbound HTTP & SSH (Free)
-resource "google_compute_firewall" "allow_inbound" {
-  name    = "allow-free-tier-inbound"
-  network = google_compute_network.free_tier_vpc.name
+The default configuration produces a private plan candidate—not infrastructure and not a cost guarantee. A real apply requires dated pricing evidence, billing controls, identity, approval, monitoring, and cleanup.
 
-  allow {
-    protocol = "tcp"
-    ports    = ["22", "80"]
-  }
+## Cost boundary
 
-  source_ranges = ["0.0.0.0/0"]
-  target_tags   = ["http-server", "ssh-server"]
-}
+```mermaid
+flowchart LR
+    H["Eligible VM hours"] --> E["Free Tier evaluation"]
+    D["Disk GB-months"] --> E
+    X["External IPv4 hours"] --> B["Separate billing meter"]
+    T["Outbound transfer"] --> E
+    A["Attached services"] --> B
+    E --> C["Estimated credit/charge"]
+    B --> C
 ```
 
----
+## Configuration strategy
 
-## 3. Plan & Apply Protocol
+The included `terraform_gcp_free_tier` root:
 
-```bash
-cd terraform_gcp_free_tier
-terraform init
-terraform plan -var="gcp_project_id=YOUR_PROJECT_ID"
-terraform apply -var="gcp_project_id=YOUR_PROJECT_ID" -auto-approve
-```
+- restricts the region list and pairs zone with region;
+- fixes the VM to `e2-micro` and a 30 GB `pd-standard` boot disk;
+- defaults `enable_public_ipv4` to `false`;
+- creates HTTP and SSH rules only from explicit source ranges;
+- rejects world-open SSH;
+- labels resources as learning and “verify before apply”;
+- constrains the Google provider to the reviewed 7.x line and records the selected
+  build in `.terraform.lock.hcl`.
+
+These are guardrails, not proofs of future price or eligibility.
+
+## Safe experiment
+
+1. Run `terraform init` and `terraform test` in the example directory.
+2. Confirm the mocked default plan has no access configuration or firewall rules.
+3. Run `terraform plan` only with authorized Google credentials if needed.
+4. Inspect the JSON plan and price every resource before apply.
+5. Do not apply as part of this curriculum validation.
+
+## Failure laboratory
+
+Enable public IPv4 and public HTTP in a mocked test. Observe the additional plan shape, then look up the current external IPv4 meter and document the security and cost review required before approval.
+
+## Retrieval questions
+
+1. Which VM shape and regions are currently listed?
+2. Why can an eligible VM still generate a bill?
+3. What does the example omit by default?
+4. What can mocked tests prove?
+5. What evidence is required before apply?
+
+## Teach-back prompt
+
+Review the example as a change approver. Explain every meter, security exposure, guardrail, blind spot, monitoring control, and cleanup step without using “free” as a guarantee.
+
+## Official sources
+
+- [Google Cloud Free Tier](https://docs.cloud.google.com/free/docs/free-cloud-features)
+- [External IP address pricing](https://cloud.google.com/vpc/network-pricing#ipaddress)
+- [Google provider documentation](https://registry.terraform.io/providers/hashicorp/google/latest/docs)
+- [Google Cloud pricing calculator](https://cloud.google.com/products/calculator)
+- [Terraform provider mocking](https://developer.hashicorp.com/terraform/language/tests/mocking)
+
+## Friction Hunter storyboard
+
+Overlay a Terraform plan with cost meters. Public IP, disk, transfer, and optional services change from gray to billable colors as learners enable them, while pricing evidence shows its verification date.

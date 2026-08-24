@@ -55,7 +55,7 @@ structure.
 | **[09](09_Exam_Mastery_HashiCorp_Certified_Associate_004/)** | **[Exam Mastery: HashiCorp Associate (004)](09_Exam_Mastery_HashiCorp_Certified_Associate_004/09_01_exam_mechanics_vs_syntax.md)** | Official eight-domain blueprint mapping, contrast drills, and objective-tagged practice with misconception review. |
 | **[10](10_Hands_On_Breakdown_Labs/)** | **[Hands-On Predict-and-Verify Labs](10_Hands_On_Breakdown_Labs/)** | Five local-only labs with explicit cost boundaries, predictions, observable evidence, failure experiments, cleanup traps, assertions, and native tests. |
 | **[11](11_Peak_Mastery_Custom_Provider_Development/)** | **[Peak Mastery: Custom Provider Plugin Development](11_Peak_Mastery_Custom_Provider_Development/11_01_plugin_framework_architecture.md)** | Plugin Framework boundaries, Protocol v6 lifecycle contracts, isolated development overrides, and an assertion-based local Go provider lab. |
-| **[12](12_Zero_Cost_Cloud_Architecture_and_Global_Access/)** | **[Zero-Cost Cloud Architecture & Global Access](12_Zero_Cost_Cloud_Architecture_and_Global_Access/12_01_gcp_zero_cost_hosting_analysis.md)** | **$0.00/month Google Cloud architecture**: Firebase Hosting (Spark Plan), avoiding the $18/mo Load Balancer trap, running in-browser labs via Google Cloud Shell, and GCP Always-Free Tier (`e2-micro`) Terraform stack. |
+| **[12](12_Zero_Cost_Cloud_Architecture_and_Global_Access/)** | **[Cost-Aware Cloud Architecture & Global Access](12_Zero_Cost_Cloud_Architecture_and_Global_Access/12_01_gcp_zero_cost_hosting_analysis.md)** | Dated hosting estimates, governed Firebase releases, reproducible Cloud Shell labs, and a private-by-default mocked GCP plan with explicit billing caveats. |
 
 ---
 
@@ -72,7 +72,7 @@ The `10_Hands_On_Breakdown_Labs/`, `11_Peak_Mastery_Custom_Provider_Development/
 - **[Lab 04: Break It to Learn It (Intentional Failure Engineering)](10_Hands_On_Breakdown_Labs/lab_04_break_it_to_learn_it/)**: Inject real-world drift, trigger `ForceNew` destructive recreation traps, fix destructive plans using `create_before_destroy`, refactor resources with `moved {}` blocks, and import unmanaged resources.
 - **[Lab 05: Production Multi-Tier Enterprise Architecture](10_Hands_On_Breakdown_Labs/lab_05_production_multi_tier_architecture/)**: Implement a fully decoupled 4-tier stack (`00_bootstrap`, `10_networking`, `20_database`, `30_compute`) with blast radius isolation, input validation assertions, and zero-plaintext secrets design.
 - **[Module 11 Lab: Custom Go Provider Plugin](11_Peak_Mastery_Custom_Provider_Development/lab_custom_go_provider/)**: Build and compile a custom Go provider binary implementing Protocol v6 and test it using `dev_overrides`.
-- **[Module 12: GCP Always-Free Tier Terraform Stack](12_Zero_Cost_Cloud_Architecture_and_Global_Access/terraform_gcp_free_tier/)**: Pure HCL stack configuring `e2-micro`, custom VPC, and firewall rules adhering strictly to Google Cloud's free-tier limits.
+- **[Module 12: Cost-Aware GCP Plan Lab](12_Zero_Cost_Cloud_Architecture_and_Global_Access/terraform_gcp_free_tier/)**: Mock-tested `e2-micro` plan with private defaults, explicit public-IP opt-in, current provider pin, and no automated cloud apply.
 
 ---
 
