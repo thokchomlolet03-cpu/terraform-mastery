@@ -1,93 +1,139 @@
-# 07.02 Declarative Refactoring with `moved` Blocks (Zero Downtime) 📦✨
+# 07.02 Declarative refactoring with `moved` blocks
 
-> **"Running `terraform state mv` on a developer's laptop is an imperative hack that breaks multi-developer teams. Declarative `moved {}` blocks record refactorings directly in version control, executing state migrations automatically and safely across all environments."**
+> A `moved` block tells Terraform to reinterpret an existing address as a new
+> address before planning, making a refactor repeatable across workspaces.
 
----
+## Why this matters
 
-## 1. The Multi-Developer Refactoring Problem
+Renaming a resource or moving it into a module looks like delete-and-create unless
+Terraform also knows the old-to-new address relationship. Recording that relation
+in configuration lets code review and every environment see the same migration.
 
-Imagine a team of 10 engineers:
-1. Alice refactors `aws_instance.web` to `aws_instance.api` in code and runs `terraform state mv` on her laptop.
-2. Bob pulls Alice's git branch on his machine.
-3. Bob runs `terraform plan` against the staging environment (which hasn't had the CLI state command run on it yet).
-4. **Disaster**: Terraform plans to **destroy `aws_instance.web` and create a new `aws_instance.api`**.
+## Learning outcomes
 
----
+After this lesson, you should be able to:
 
-## 2. The Declarative Solution: `moved` Blocks (Terraform 1.1+)
+- write moves for resources, instances, and module addresses;
+- predict a plan with and without the move;
+- migrate between `count` and `for_each` identities deliberately;
+- explain compatibility implications of deleting historical moves;
+- distinguish address continuity from availability guarantees.
 
-Instead of running imperative CLI commands, you declare the state address migration directly in your `.tf` files:
+## Analogy: postal forwarding after an office move
 
-```hcl
-# The Refactored Resource:
-resource "aws_instance" "api" {
-  ami           = "ami-0123456789"
-  instance_type = "t3.micro"
-}
+A forwarding record maps an old office address to a new one so correspondence
+continues during transition. Teams that update later can still follow the path.
 
-# The Declarative Migration Block:
-moved {
-  from = aws_instance.web
-  to   = aws_instance.api
-}
-```
+### Where the analogy breaks
+
+A moved block changes Terraform's address interpretation, not the remote object or
+its API configuration. If the new resource declaration changes provider type or
+arguments incompatibly, the plan may still update or replace the object.
+
+## First-principles reconstruction
+
+### Inputs
+
+- a source address that may exist in state;
+- a compatible destination address declared by the new configuration;
+- the correct instance mapping for `count` or `for_each` changes;
+- all supported upgrade paths for module consumers and workspaces.
+
+### Constraints
+
+Each existing object can map to only one destination. Source and destination kinds
+must be compatible. A workspace that already completed a move normally treats the
+block as a no-op. Removing old moves can break consumers that upgrade from an older
+version without passing through intermediate releases.
+
+### Transformation
+
+Before planning the destination, Terraform checks state for the source address and
+renames the object to the destination address in its working state. It then plans
+the destination configuration normally.
+
+### Outputs
+
+A correct pure refactor plan reports the address move without remote create/delete.
+Any additional provider-planned change must be reviewed separately. “No remote
+replacement” is demonstrated by the plan; it is not guaranteed by the word moved.
+
+## Execution model
 
 ```mermaid
 flowchart LR
-    subgraph Git Repository (*.tf files)
-        Code["resource 'aws_instance' 'api' {...}"]
-        Moved["moved {<br/>  from = aws_instance.web<br/>  to   = aws_instance.api<br/>}"]
-    end
-
-    subgraph CI/CD Runner / Multi-Engineer Execution
-        Plan["terraform plan / apply"]
-    end
-
-    subgraph Remote State Database (.tfstate)
-        State["State address renamed seamlessly in RAM/DB.<br/>Zero destruction! Zero downtime!"]
-    end
-
-    Code --> Plan
-    Moved --> Plan
-    Plan --> State
+    O["Old configuration + state address"] --> C["New configuration"]
+    C --> M["moved: old address → new address"]
+    O --> M
+    M --> P["Plan destination with existing binding"]
+    P --> Q{"Additional argument/provider change?"}
+    Q -->|No| N["Address-only migration"]
+    Q -->|Yes| R["Review update or replacement separately"]
 ```
 
----
-
-## 3. Advanced Refactoring: Moving into Child Modules
-
-When refactoring a monolithic root module into reusable child modules:
+## Worked example
 
 ```hcl
-# Moved single resource into a child module:
-moved {
-  from = aws_vpc.main
-  to   = module.networking.aws_vpc.main
+resource "local_file" "member" {
+  filename = "${path.module}/ada.txt"
+  content  = "Ada"
 }
 
-# Moved an entire module:
 moved {
-  from = module.old_vpc
-  to   = module.new_vpc
+  from = local_file.user
+  to   = local_file.member
 }
 ```
 
----
-
-## 4. Refactoring `count` to `for_each` Without Downtime
-
-When transitioning from index-based lists (`[0]`) to key-based maps (`["primary"]`):
+Instance identity migration must be explicit:
 
 ```hcl
 moved {
-  from = aws_instance.web[0]
-  to   = aws_instance.web["primary"]
-}
-
-moved {
-  from = aws_instance.web[1]
-  to   = aws_instance.web["secondary"]
+  from = local_file.user[0]
+  to   = local_file.user["ada"]
 }
 ```
 
-This updates the state indices in-place without dispatching single delete or create API calls!
+For published modules, retain moved blocks as compatibility history unless the
+release policy intentionally makes a breaking change and documents the required
+migration path.
+
+## Safe experiment
+
+1. Apply a local resource under its old address.
+2. Rename it without a moved block and save the destructive plan as evidence.
+3. Add the moved block and create a new plan.
+4. Confirm the remote path and content are unchanged and actions are address-only.
+5. Apply, plan again, and verify idempotence.
+6. Destroy the local object.
+
+## Failure laboratory
+
+Map two old instances to the same destination or use an incompatible destination.
+Capture the diagnostic and explain which identity invariant it protects. Restore
+the valid mapping.
+
+## Retrieval questions
+
+1. When does Terraform consult the `from` address?
+2. Why does a moved block work across multiple workspaces?
+3. Can a moved block prevent all provider-planned changes?
+4. How do you migrate numeric indices to domain keys?
+5. Why might a module retain old moved blocks?
+
+## Teach-back prompt
+
+Design a root-to-child-module refactor and prove, from plans for old and already
+migrated state, that the change is compatible.
+
+## Official sources
+
+- [Refactor with `moved` blocks](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring)
+- [`moved` block reference](https://developer.hashicorp.com/terraform/language/block/moved)
+- [Refactor state](https://developer.hashicorp.com/terraform/language/state/refactor)
+- [Module compatibility promises](https://developer.hashicorp.com/terraform/language/modules/develop/refactoring#remove-a-moved-block)
+
+## Website storyboard
+
+Animate old and new addresses around one unchanged remote object. A version slider
+shows how retained move chains support workspaces upgrading at different times.

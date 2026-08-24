@@ -1,110 +1,139 @@
-# 07.04 Extreme State Surgery & Disaster Recovery (The Nuclear Option) 🚨💾
+# 07.04 State incident recovery without speculative surgery
 
-> **"Direct manual surgery on raw `terraform.tfstate` JSON is the absolute last resort in infrastructure engineering. When a backend splits, a pipeline corrupts a lineage UUID, or state lockouts freeze a deployment, you must know how to execute emergency state surgery without destroying your cloud assets."**
+> Prefer backend recovery and supported binding operations; raw state push is an
+> exceptional last resort that requires isolation, backups, review, and escalation.
 
----
+## Why this matters
 
-## 1. When is Direct State Surgery Justified?
+Editing serials, lineages, provider-private bytes, or resource arrays by hand is
+not a standard disaster-recovery skill. It can bypass safeguards and create a
+snapshot Terraform or a provider cannot interpret. Recovery should minimize
+unverified mutation and preserve a path back.
 
-Under 99.9% of circumstances, you should use standard CLI tools (`terraform state mv`, `terraform state rm`, declarative `moved {}` blocks).
+## Learning outcomes
 
-Direct JSON surgery via `terraform state pull` / `push` is only justified during catastrophic edge cases:
-1. **Lineage Collision / Split-Brain**: A backend migration accidentally created a new UUID `lineage`, rejecting all future state writes.
-2. **Serial Counter Deadlock**: A failed pipeline wrote an out-of-order `serial` number higher than the backend, blocking all team members.
-3. **Corrupted Provider Private Data**: A provider plugin crashed mid-write, leaving invalid base64 or corrupted binary private attributes that cause the AST engine to panic on startup.
-4. **State Desynchronization Across Workspaces**: Merging two decoupled state files into one unified workspace.
+After this lesson, you should be able to:
 
----
+- triage lock, access, backend, binding, provider, and corruption incidents;
+- choose backend version restore, import/move/remove, or support escalation;
+- explain the safety checks performed by `state push`;
+- define the exceptional approval gate for `state push -force`;
+- verify recovery with state, plan, remote, and audit evidence.
 
-## 2. The 5-Step Emergency Surgery Protocol 🛠️
+## Analogy: restoring a database from a trusted backup
+
+Operators first stop writers, preserve logs, identify a known-good backup, and
+test restoration. They do not begin by hex-editing the production database.
+
+### Where the analogy breaks
+
+Terraform state is coupled to configuration, provider schemas, remote identities,
+and backend lineage. A syntactically valid JSON file can still be semantically
+wrong. A no-error refresh-only plan can update state but does not prove ownership,
+configuration intent, or absence of unintended future changes.
+
+## First-principles reconstruction
+
+### Inputs
+
+- incident timeline, logs, lock information, and actor inventory;
+- immutable copies of current and historical backend state;
+- exact configuration, Terraform version, provider locks, and credentials;
+- remote-object inventory and audit logs;
+- backend recovery features and vendor support paths.
+
+### Constraints
+
+No other writer may run during recovery. State and backups are sensitive. The
+`state push` command checks lineage and serial to reduce accidental overwrite;
+`-force` disables those protections. Raw state format and provider-private data are
+not supported hand-editing interfaces.
+
+### Transformation
+
+Classify the incident before acting:
+
+1. Active/stale lock → verify holder and use normal unlock or tightly governed
+   force-unlock.
+2. Access/backend outage → restore service; do not mutate state.
+3. Wrong/missing binding → use moved, removed, import, or supported state commands.
+4. Bad snapshot → restore a verified backend version where possible.
+5. Suspected format/provider corruption → preserve evidence and escalate to
+   HashiCorp/provider/backend support before raw mutation.
+
+### Outputs
+
+Recovery is complete only when exclusive writing is restored, state parses,
+bindings match remote identities, a fresh full plan contains only expected actions,
+and backend/audit controls show no competing writes.
+
+## Execution model
 
 ```mermaid
 flowchart TD
-    A["Step 1: Emergency Snapshot<br/>(terraform state pull > state.json.bak)"] --> B["Step 2: Isolate State Lock<br/>(Acquire exclusive lock / halt CI/CD pipelines)"]
-    B --> C["Step 3: Surgical JSON Modification<br/>(Edit serial, lineage, or remove corrupted nodes)"]
-    C --> D["Step 4: Local Offline Schema & JSON Validation<br/>(jq '.' state.json && terraform validate)"]
-    D --> E["Step 5: Atomic State Push Back to Remote Backend<br/>(terraform state push state.json)"]
+    I["State incident"] --> F["Freeze writers and preserve evidence"]
+    F --> C{"Classify cause"}
+    C -->|Lock/access| L["Restore lock or backend service"]
+    C -->|Binding| B["Moved/removed/import/state command"]
+    C -->|Snapshot| V["Restore verified backend version"]
+    C -->|Unknown corruption| S["Escalate with immutable evidence"]
+    L --> P["Fresh full plan + remote inventory"]
+    B --> P
+    V --> P
+    S --> P
 ```
 
----
+## Worked example
 
-## 3. Step-by-Step Surgical Execution
+A conservative response to accidental `state rm` is usually:
 
-### Step 1: Export Raw State & Create Immutable Backups
-```bash
-# Pull live state from remote backend (S3/GCS/HCP) to local disk:
-terraform state pull > emergency_backup_$(date +%s).json
-cp emergency_backup_*.json working_state.json
-```
+1. stop all runs;
+2. preserve the current state and audit trail;
+3. confirm the remote object's identity;
+4. restore the binding with an import block;
+5. review the full plan for any changes;
+6. apply and verify one-to-one ownership.
 
-### Step 2: Fix Serial Counter Collisions
-Inside `working_state.json`:
+Do not edit a resource object back into raw JSON.
 
-```json
-{
-  "version": 4,
-  "terraform_version": "1.7.4",
-  "serial": 52, // <--- MUST BE INCREMENTED TO AT LEAST CURRENT_SERIAL + 1
-  "lineage": "c8a1e945-31b2-4d7a-8f92-019284716281",
-  "resources": [ ... ]
-}
-```
+## Safe experiment
 
-- If the remote backend rejects your push with a serial conflict, increment `"serial": 53`.
+In a disposable local-state directory only:
 
-### Step 3: Repairing Corrupted Resource Nodes
-If a specific resource is causing provider panics:
-1. Locate the resource in the `"resources"` array:
-```json
-{
-  "mode": "managed",
-  "type": "aws_db_instance",
-  "name": "corrupted_node",
-  "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
-  "instances": [ ... ]
-}
-```
-2. Delete that specific JSON object from the `"resources"` array.
-3. Ensure JSON syntax remains 100% valid (no trailing commas).
+1. Apply one local resource and copy its state as a protected lab backup.
+2. Remove its binding with a supported command.
+3. Restore it using an import block.
+4. Confirm a no-change or explicitly expected plan.
+5. Compare the restored binding with the backup, then destroy the lab.
 
-### Step 4: Validate JSON Schema Integrity
-Never push unvalidated JSON to your state store:
+## Failure laboratory
 
-```bash
-# Verify JSON is syntactically sound:
-jq empty working_state.json
+Read the `state push` documentation and write an approval record for a hypothetical
+`-force` request. It must prove why lineage/serial checks are wrong, why safer
+recovery paths fail, who has isolated writers, which immutable backup exists, and
+how rollback will be tested. Do not run the command.
 
-# Check that version and lineage are intact:
-jq '{version, terraform_version, serial, lineage, resource_count: (.resources | length)}' working_state.json
-```
+## Retrieval questions
 
-### Step 5: Push State to Remote Storage
-```bash
-# Pushes the modified state back to the remote backend:
-terraform state push working_state.json
-```
+1. Why is syntactically valid state not necessarily correct state?
+2. What safety checks does `state push` normally perform?
+3. Which recovery paths precede raw state mutation?
+4. What evidence is required before `-force` could be considered?
+5. Why is a refresh-only plan insufficient as the only recovery test?
 
-If the remote backend detects a lineage mismatch that you are intentionally repairing:
-```bash
-# Nuclear Force Flag (Bypasses lineage and serial safety checks):
-terraform state push -force working_state.json
-```
+## Teach-back prompt
 
-> [!CAUTION]
-> **The `-force` flag is a destructive weapon.** If another engineer or CI runner pushed state 1 second ago, `terraform state push -force` will permanently overwrite their changes without warning. Always verify team lockouts before using `-force`.
+Lead a state incident tabletop from detection through containment, classification,
+recovery selection, approval, execution, validation, and post-incident controls.
 
----
+## Official sources
 
-## 4. Disaster Recovery Post-Surgery Verification
+- [Refactor Terraform state](https://developer.hashicorp.com/terraform/language/state/refactor)
+- [Remove a resource from state](https://developer.hashicorp.com/terraform/language/state/remove)
+- [`terraform state push`](https://developer.hashicorp.com/terraform/cli/commands/state/push)
+- [State locking and force-unlock](https://developer.hashicorp.com/terraform/language/state/locking)
 
-Immediately after pushing the repaired state:
+## Website storyboard
 
-```bash
-# 1. Inspect state to ensure Core can parse it:
-terraform state list
-
-# 2. Run a read-only refresh plan to verify synchronization with live cloud reality:
-terraform plan -refresh-only
-```
-
-If `terraform plan` succeeds with zero errors, your state database has been successfully resuscitated.
+Create an incident triage simulator. Raw state push stays locked unless learners
+exhaust safer paths and provide isolation, backup, approval, and rollback evidence.

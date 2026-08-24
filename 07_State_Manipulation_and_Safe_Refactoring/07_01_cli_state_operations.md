@@ -1,80 +1,133 @@
-# 07.01 CLI State Operations: Inspection, Mutation & Removal 🛠️💾
+# 07.01 Supported state inspection and mutation
 
-> **"Never manually edit raw `terraform.tfstate` JSON in a text editor. Direct JSON editing risks invalidating checksums, corrupting lineage, and bricking your backend. Use the native `terraform state` CLI subcommands."**
+> Use Terraform's supported state interfaces, preserve the one-to-one binding
+> invariant, and treat every mutation as an audited migration.
 
----
+## Why this matters
 
-## 1. The Core `terraform state` Command Suite
+State commands can rename or remove Terraform's management bindings without
+changing the corresponding remote object. That makes them useful and dangerous:
+an incorrect address can leave an object unmanaged or make the next plan propose a
+duplicate.
+
+## Learning outcomes
+
+After this lesson, you should be able to:
+
+- distinguish read-only inspection from binding mutation;
+- use `state list` and `state show` safely;
+- explain the effects of `state mv` and `state rm`;
+- preserve backups, locking, ownership, and post-change evidence;
+- prefer configuration-driven alternatives when a migration should be repeatable.
+
+## Analogy: editing a museum catalog
+
+Renaming a catalog entry does not move the artifact. Removing an entry does not
+destroy the artifact; it only stops the catalog from tracking it.
+
+### Where the analogy breaks
+
+Terraform state participates directly in future plans. A missing binding can lead
+Terraform to propose another object. Remote-state operations also involve backend
+locking, credentials, and sensitive data that a paper catalog analogy ignores.
+
+## First-principles reconstruction
+
+### Inputs
+
+- exact resource-instance addresses, including module and instance keys;
+- latest locked backend state and a protected backup;
+- matching configuration before and after the operation;
+- provider import identity if ownership will be transferred.
+
+### Constraints
+
+One remote object must not be bound to two Terraform addresses. An address's source
+and destination resource types must be compatible for a move. Shell quoting must
+preserve addresses containing string keys. State contains sensitive data.
+
+### Transformation
+
+- `state list` enumerates tracked addresses.
+- `state show ADDRESS` renders one instance for human inspection.
+- `state mv SOURCE DESTINATION` changes a binding address.
+- `state rm ADDRESS` removes a binding without requesting remote deletion.
+- `state pull` and `state push` expose raw snapshots and belong to controlled
+  recovery workflows, not routine refactoring.
+
+### Outputs
+
+A successful mutation changes Terraform's operational memory. Required evidence is
+a before/after address inventory, protected backup, mutation log, and fresh full
+plan showing the intended result.
+
+## Execution model
 
 ```mermaid
-flowchart TD
-    subgraph Read-Only State Inspection
-        L["terraform state list<br/>(Lists all resource addresses in state)"]
-        S["terraform state show <address><br/>(Prints full JSON-decoded attributes)"]
-    end
-
-    subgraph Mutating State Operations (Modifies State DB)
-        M["terraform state mv <source> <target><br/>(Renames/moves resource address in state)"]
-        R["terraform state rm <address><br/>(Removes resource from state without deleting from cloud)"]
-        P["terraform state pull / push<br/>(Direct raw state stdout/stdin pipelines)"]
-    end
+flowchart LR
+    I["Inspect exact address"] --> B["Backup and lock state"]
+    B --> M{"Mutation needed?"}
+    M -->|Rename binding| MV["state mv"]
+    M -->|Stop management| RM["state rm or removed block"]
+    MV --> P["Fresh full plan"]
+    RM --> P
+    P --> V{"No unintended create/delete?"}
+    V -->|No| R["Restore or repair from evidence"]
+    V -->|Yes| A["Record migration"]
 ```
 
----
+## Worked example
 
-## 2. Deep Dive: `terraform state list` & `show`
-
-### 1. Listing All Managed Resources:
 ```bash
 terraform state list
-# Output:
-# aws_instance.web
-# aws_security_group.allow_tls
-# module.vpc.aws_subnet.public[0]
+terraform state show 'local_file.user["ada"]'
+terraform state mv \
+  'local_file.user["ada"]' \
+  'local_file.member["ada"]'
+terraform plan
 ```
 
-### 2. Inspecting a Single Resource's Attributes:
-```bash
-terraform state show aws_instance.web
-# Output:
-# # aws_instance.web:
-# resource "aws_instance" "web" {
-#     ami                          = "ami-0c55b159cbfafe1f0"
-#     arn                          = "arn:aws:ec2:us-east-1:123456789012:instance/i-0a1b2c3d"
-#     id                           = "i-0a1b2c3d"
-#     instance_type                = "t3.micro"
-#     private_ip                   = "10.0.1.42"
-#     ...
-# }
-```
+The configuration must already declare the destination and no longer declare the
+source. For a version-controlled refactor within one configuration, a `moved`
+block is usually preferable because every workspace can apply the migration.
 
----
+## Safe experiment
 
-## 3. Deep Dive: `terraform state rm` (Decoupling Without Deletion)
+1. Apply two local files in a disposable configuration.
+2. Record addresses and take a state backup.
+3. Rename one configuration block and use `state mv` in this local-only state.
+4. Confirm a no-change plan.
+5. Run `state rm` on the other binding and observe—but do not apply—the proposed
+   recreation while its configuration remains.
+6. Restore/import as needed, then destroy both files.
 
-What if you want to stop managing a resource with Terraform (or hand it off to another team) **without deleting the real cloud infrastructure**?
+## Failure laboratory
 
-```bash
-terraform state rm aws_instance.web
-```
+Attempt a dry run or plan for an address with an incorrect `for_each` key. Compare
+the diagnostic with the exact state list and write a shell-quoting rule that would
+prevent the mistake.
 
-### What Physically Happens:
-1. Terraform removes `aws_instance.web` from `terraform.tfstate`.
-2. **Zero `HTTP DELETE` API calls are dispatched to AWS.** The virtual machine continues running undisturbed in the cloud.
-3. You can now safely delete the `resource "aws_instance" "web"` block from your `.tf` files without triggering destruction.
+## Retrieval questions
 
----
+1. Which state commands are read-only?
+2. What remote action does `state rm` request?
+3. Why can leaving configuration after `state rm` create risk?
+4. When is a `moved` block preferable to `state mv`?
+5. What proves a state mutation was successful?
 
-## 4. Deep Dive: `terraform state mv` (CLI Refactoring)
+## Teach-back prompt
 
-If you rename a resource in code from `aws_instance.web` to `aws_instance.server`, Terraform assumes you deleted `web` and created `server` (triggering destroy-and-recreate).
+Explain a binding rename and a management handoff, including invariants, backups,
+locking, configuration changes, plan evidence, and rollback.
 
-To fix this via CLI:
-```bash
-terraform state mv aws_instance.web aws_instance.server
-```
+## Official sources
 
-To move a resource into a child module:
-```bash
-terraform state mv aws_subnet.public module.vpc.aws_subnet.public
-```
+- [`terraform state`](https://developer.hashicorp.com/terraform/cli/commands/state)
+- [`terraform state mv`](https://developer.hashicorp.com/terraform/cli/commands/state/mv)
+- [`terraform state rm`](https://developer.hashicorp.com/terraform/cli/commands/state/rm)
+- [Resource address reference](https://developer.hashicorp.com/terraform/cli/state/resource-addressing)
+
+## Website storyboard
+
+Use a catalog visualization where learners rename or remove bindings and predict
+the next plan while remote objects remain visible separately.

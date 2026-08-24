@@ -25,6 +25,10 @@ rewritten_lessons=(
   "06_Lifecycle_Rules_Edge_Cases_and_Failure_Prevention/06_02_the_destruct_and_recreate_trap.md"
   "06_Lifecycle_Rules_Edge_Cases_and_Failure_Prevention/06_03_non_atomic_failures_and_tainted_resources.md"
   "06_Lifecycle_Rules_Edge_Cases_and_Failure_Prevention/06_04_dependency_graphs_and_depends_on.md"
+  "07_State_Manipulation_and_Safe_Refactoring/07_01_cli_state_operations.md"
+  "07_State_Manipulation_and_Safe_Refactoring/07_02_declarative_moved_blocks.md"
+  "07_State_Manipulation_and_Safe_Refactoring/07_03_importing_unmanaged_infrastructure.md"
+  "07_State_Manipulation_and_Safe_Refactoring/07_04_emergency_state_surgery_and_disaster_recovery.md"
 )
 
 required_patterns=(
