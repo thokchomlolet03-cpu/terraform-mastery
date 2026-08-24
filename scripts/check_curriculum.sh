@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+rewritten_lessons=(
+  "01_Foundations_The_Physical_and_OS_Reality/01_01_automation_first_principles.md"
+  "01_Foundations_The_Physical_and_OS_Reality/01_02_cloud_control_plane_mechanics.md"
+  "01_Foundations_The_Physical_and_OS_Reality/01_03_iac_taxonomy_and_design_paradigms.md"
+  "02_Terraform_Core_Architecture_and_Internals/02_01_core_engine_ast_and_dag.md"
+  "02_Terraform_Core_Architecture_and_Internals/02_02_grpc_plugin_system_and_ipc.md"
+  "02_Terraform_Core_Architecture_and_Internals/02_03_filesystem_artifacts_deep_dive.md"
+)
+
+required_patterns=(
+  '^## Why this matters$'
+  '^## Learning outcomes$'
+  '^## Analogy(: .+)?$'
+  '^### Where the analogy breaks$'
+  '^## First-principles (reconstruction|model|classification)$'
+  '^## Safe experiment$'
+  '^## Retrieval questions$'
+  '^## Teach-back (prompt|challenge)$'
+  '^## Official sources$'
+  '^## (Website|Friction Hunter) storyboard$'
+)
+
+for relative_path in "${rewritten_lessons[@]}"; do
+  lesson="${ROOT_DIR}/${relative_path}"
+  [[ -f "${lesson}" ]] || {
+    echo "Missing rewritten lesson: ${relative_path}" >&2
+    exit 1
+  }
+
+  for pattern in "${required_patterns[@]}"; do
+    grep -Eq "${pattern}" "${lesson}" || {
+      echo "${relative_path}: missing required heading matching '${pattern}'" >&2
+      exit 1
+    }
+  done
+
+  grep -Fq '```mermaid' "${lesson}" || {
+    echo "${relative_path}: missing a Mermaid visual model" >&2
+    exit 1
+  }
+
+  grep -Eq 'https://(developer\.hashicorp\.com|github\.com/hashicorp)/' "${lesson}" || {
+    echo "${relative_path}: missing an official HashiCorp source" >&2
+    exit 1
+  }
+done
+
+echo "Curriculum content check passed (${#rewritten_lessons[@]} rewritten lessons)."

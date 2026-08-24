@@ -1,145 +1,146 @@
-# 01.03 IaC Taxonomy & Design Paradigms: Boundaries of the Modern Tool Stack 🏗️
+# 01.03 Choosing the right automation boundary
 
-> **"A senior engineer does not ask 'Is Terraform better than Ansible?'—they understand that each tool operates at a completely different architectural layer with distinct communication topologies and lifecycle models."**
+> Compare tools by the state they own and the lifecycle they control, not by
+> whether they all use configuration files.
 
----
+## Why this matters
 
-## 1. The Four Architectural Taxonomies
+“Terraform versus Ansible” is usually the wrong question. The useful design
+question is: **which system owns which objects and reconciles which lifecycle?**
 
-To build reliable cloud infrastructure, you must classify automation tools across four core technical axes:
+## Learning outcomes
 
-```
-                          IaC TAXONOMY MATRIX
-                          
-  Layer of Operation:    [ Control Plane (Day 0) ] vs [ Guest OS / Inside VM (Day 1) ]
-  Engine Design:         [ Declarative (Target State) ] vs [ Imperative (Procedural Steps) ]
-  Lifecycle Strategy:    [ Immutable (Disposable) ] vs [ Mutable (In-Place Patching) ]
-  Communication Model:   [ Push (Outbound API/SSH) ] vs [ Pull (Agent Polling Daemon) ]
-```
+- Classify tools by ownership, execution model, and lifecycle.
+- Separate infrastructure provisioning, image creation, and application delivery.
+- Explain mutable and immutable strategies without treating either as absolute.
+- Select Terraform only when its state and provider model fit the problem.
 
----
+## Analogy: layers of a theatre production
 
-## 2. Taxonomy Axis 1: Orchestration vs. Configuration Management
+- A contractor creates the theatre: infrastructure provisioning.
+- A workshop builds reusable sets: artifact or image creation.
+- A stage crew configures the venue: configuration management.
+- A stage manager coordinates scenes: workload orchestration.
+- A script repository records approved intent: version control and GitOps.
 
-Where does the tool establish its boundary of control?
+One team can perform several roles, but confused ownership creates conflicting
+work.
 
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│ Cloud Datacenter / Provider Control Plane                              │
-│                                                                        │
-│  [ TERRAFORM / OPENTOFU / CLOUDFORMATION ] ──► (Day 0: Orchestration)  │
-│  - Calls AWS/GCP/Azure HTTPS APIs                                      │
-│  - Provisions VPCs, Subnets, Internet Gateways, Route Tables          │
-│  - Provisions RDS Database Clusters, S3 Buckets, IAM Roles             │
-│  - Allocates Virtual Machines (EC2/Compute Engine)                     │
-│                                                                        │
-│  ┌──────────────────────────────────────────────────────────────────┐  │
-│  │ Guest Virtual Machine / OS Kernel (Linux / Windows)              │  │
-│  │                                                                  │  │
-│  │  [ ANSIBLE / PUPPET / CHEF / SALT ] ──► (Day 1: Config Mgmt)     │  │
-│  │  - Operates inside the VM via SSH (Port 22) or WinRM (Port 5986) │  │
-│  │  - Installs OS packages (`apt-get install nginx`)                │  │
-│  │  - Writes config files (`/etc/nginx/nginx.conf`)                 │  │
-│  │  - Manages OS users, groups, permissions, and systemd daemons    │  │
-│  │                                                                  │  │
-│  │  ┌────────────────────────────────────────────────────────────┐  │  │
-│  │  │ Application Container Runtime (Docker / containerd)        │  │  │
-│  │  │                                                            │  │  │
-│  │  │  [ KUBERNETES / DOCKER COMPOSE ] ──► (Day 2: App Runtime)  │  │  │
-│  │  │  - Manages Pod lifecycles, health checks, service meshes   │  │  │
-│  │  └────────────────────────────────────────────────────────────┘  │  │
-│  └──────────────────────────────────────────────────────────────────┘  │
-└────────────────────────────────────────────────────────────────────────┘
-```
+### Where the analogy breaks
 
-| Dimension | Infrastructure Orchestration (Terraform) | Configuration Management (Ansible, Chef) |
-| :--- | :--- | :--- |
-| **Primary Domain** | The Cloud Control Plane (Day 0) | Inside the Guest Operating System (Day 1) |
-| **Interface** | HTTPS REST / JSON Cloud APIs | SSH (port 22), WinRM, or Local Daemon |
-| **Objects Managed** | VPCs, Subnets, IAM Roles, DB Clusters, Disks | Packages, config files (`/etc`), systemd services, users |
-| **Engine Focus** | Dependency DAG and Resource Topology | Step-by-step task execution & template rendering |
+Software layers overlap. Terraform providers can configure SaaS or Kubernetes
+objects, and configuration tools can create cloud resources. These categories
+describe primary ownership models, not hard technical laws.
 
----
+## First-principles classification
 
-## 3. Taxonomy Axis 2: Declarative vs. Imperative Engine Design
+### 1. What objects does the system own?
 
-### Imperative (Procedural / Step-by-Step):
-- **Philosophy**: *"Execute step 1, then step 2, then step 3."*
-- **Example**: Shell scripts, Python scripts, AWS CLI commands.
-- **Critical Weakness**: If step 2 fails due to a network timeout, re-running the script attempts step 1 again. The engine has no internal model of the target state; it only knows how to run instructions blindly.
+Cloud networks, IAM policies, images, OS packages, workloads, DNS records, and
+database migrations have different lifecycles.
 
-### Declarative (Target State Reconciliation):
-- **Philosophy**: *"Ensure 3 instances with tag Environment=Production exist."*
-- **Example**: Terraform HCL, Kubernetes Manifests.
-- **Underlying Mechanism**: The tool queries the current state via API `GET` calls, builds the mathematical delta against your desired code, and generates an optimized plan to achieve the target state idempotently.
+### 2. What memory does it keep?
 
----
+Terraform maps addresses to remote objects through state. Other systems may query
+reality directly, store desired state in a control plane, or keep no ownership
+record.
 
-## 4. Taxonomy Axis 3: Mutable vs. Immutable Infrastructure
+### 3. Who initiates reconciliation?
 
-How do you handle software updates, OS patches, and configuration changes over time?
+- **Push:** an operator or CI runner starts an operation.
+- **Pull:** an agent or controller repeatedly observes and reconciles desired state.
+
+Terraform CLI normally uses triggered runs. Kubernetes controllers are a classic
+continuous reconciliation model.
+
+### 4. How are changes introduced?
+
+- **Mutable:** alter an existing object when supported.
+- **Immutable:** create a replacement, shift use, and retire the prior object.
+
+Terraform supports both. Provider behavior and the target API determine whether a
+change updates in place or requires replacement.
+
+## Responsibility map
 
 ```mermaid
 flowchart TD
-    subgraph Mutable Infrastructure Model (Snowflake Servers)
-        A1["Day 0: Deploy VM v1.0"] --> A2["Day 30: SSH in & apt upgrade"]
-        A2 --> A3["Day 90: Manual hotfix applied"]
-        A3 --> A4["Day 180: Configuration Drift / Snowflake State<br/>(Impossible to reproduce identically from scratch)"]
-    end
-
-    subgraph Immutable Infrastructure Model (Disposable Compute)
-        B1["Packer builds static Golden AMI / Image"] --> B2["Terraform provisions VM from AMI v1.0"]
-        B2 --> B3["Need updates? Build AMI v2.0 with Packer"]
-        B3 --> B4["Terraform deploys new VM v2.0 & terminates VM v1.0<br/>(100% Deterministic & Reproducible)"]
-    end
+    V[Version-controlled intent] --> B[Build artifacts or images]
+    V --> T[Terraform provisions infrastructure]
+    B --> T
+    T --> O[Workload orchestrator deploys applications]
+    T --> C[Configuration system manages guest settings]
+    O --> M[Runtime monitoring and reconciliation]
+    C --> M
 ```
 
-### The "Snowflake Server" Trap (Mutable):
-When servers are patched in-place via SSH or Ansible over months:
-- Different servers end up with slightly different library versions, leftover temporary files, and unrecorded manual tweaks.
-- When an outage occurs, spinning up a replacement server from scratch fails because hidden manual dependencies were never captured in code.
+The arrows are dependencies, not a mandatory product stack.
 
-### The Modern Immutable Paradigm:
-- Servers are treated like cattle, not pets.
-- **Never SSH into production to patch a server.**
-- Instead:
-  1. Build a new hardened Machine Image (AMI) using **Packer**.
-  2. Test the image.
-  3. Deploy the new image via **Terraform** using zero-downtime rolling updates (`create_before_destroy`).
-  4. Terminate the old instances.
+## Decision table
 
----
+| Need | Likely primary mechanism | Why |
+| --- | --- | --- |
+| Provision a VPC and managed database | Terraform provider | Durable remote objects with dependencies |
+| Build a hardened VM image | Image build pipeline | Produces a versioned artifact |
+| Install packages inside long-lived VMs | Configuration management | Owns guest configuration |
+| Continuously maintain application replicas | Runtime controller | Reconciles workloads continuously |
+| Release a new application revision | Delivery pipeline | Owns application rollout |
+| Run a one-time data migration | Purpose-built imperative job | Ordered business operation |
 
-## 5. Taxonomy Axis 4: Push vs. Pull Communication Topology
+## Declarative does not mean safe
 
-| Model | Mechanism | Examples | Pros & Cons |
-| :--- | :--- | :--- | :--- |
-| **Push Model** | The client or CI/CD runner initiates outbound connections (HTTPS API / SSH) directly to targets. | **Terraform**, Ansible | **Pros**: No agent required on target nodes; zero persistent footprint.<br/>**Cons**: Requires network reachability and credentials on the runner. |
-| **Pull Model** | A background agent runs on the managed node, wakes on a timer, polls a central server, and reconciles state locally. | Puppet, Chef, Kubernetes Kubelet | **Pros**: Automatically self-heals if local state changes without external trigger.<br/>**Cons**: Heavy agent overhead; bootstrapping dependency cycle. |
+A declarative configuration can request deletion, public access, or an expensive
+fleet. Safety comes from reviewed plans, policy, validation, restricted
+credentials, tests, and small blast radii—not syntax alone.
 
----
+## Mutable versus immutable
 
-## 6. The Unified Enterprise Production Stack 🧩
-
-In modern high-scale engineering, tools do not compete; they form a clean, layered pipeline:
-
-```
-┌────────────────────────────────────────────────────────────────────────┐
-│ 1. IMAGE BAKING (HashiCorp Packer)                                     │
-│    Boots temporary VM, runs security hardening, snapshots Golden AMI.  │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Outputs: ami-0a8b9c123
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│ 2. INFRASTRUCTURE PROVISIONING (HashiCorp Terraform)                  │
-│    Provisions VPC, Subnets, RDS, EKS Cluster, ASGs using Golden AMI.  │
-└───────────────────────────────────┬────────────────────────────────────┘
-                                    │ Outputs: EKS Cluster Endpoint & VPC
-                                    ▼
-┌────────────────────────────────────────────────────────────────────────┐
-│ 3. APPLICATION RUNTIME ORCHESTRATION (Kubernetes / GitOps ArgoCD)      │
-│    Deploys containers, manages rolling releases, and ingresses.        │
-└────────────────────────────────────────────────────────────────────────┘
+```mermaid
+stateDiagram-v2
+    [*] --> Version1
+    Version1 --> PatchedVersion1: mutable update
+    Version1 --> Version2: create replacement
+    Version2 --> TrafficShifted: validate and shift
+    TrafficShifted --> Version1Retired: retire old version
 ```
 
-By respecting these architectural boundaries, Terraform is used exclusively where it shines: **deterministic, declarative provisioning of the control plane and foundation infrastructure.**
+Neither is universally correct. Databases often need managed in-place evolution;
+stateless application instances are frequently safer to replace.
+
+## Safe experiment
+
+Choose five objects from a familiar system. For each, record its desired-state
+owner, current-state source, trigger model, update behavior, and rollback method.
+Mark any object with two competing owners; it is a likely source of drift.
+
+## Failure laboratory
+
+Imagine Terraform and a deployment script both set a Cloud Run service's image and
+scaling fields. Walk through alternating runs. Assign one authoritative owner for
+service configuration and one controlled mechanism for releasing an image.
+
+## Retrieval questions
+
+1. Why is object ownership more useful than product labels?
+2. Does Terraform guarantee immutable infrastructure?
+3. How does a triggered run differ from continuous reconciliation?
+4. When is an imperative job more appropriate than Terraform?
+5. What failure occurs when two systems own the same field?
+
+## Teach-back prompt
+
+Explain the layers using the theatre analogy. Then classify one real system and
+identify any overlapping ownership.
+
+## Official sources
+
+- [What is Terraform?](https://developer.hashicorp.com/terraform/intro)
+- [Terraform language](https://developer.hashicorp.com/terraform/language)
+- [Resource behavior](https://developer.hashicorp.com/terraform/language/resources/behavior)
+- [Terraform workflow](https://developer.hashicorp.com/terraform/cli/run)
+
+## Website storyboard
+
+Build a draggable ownership map. Readers place objects into provisioning, image,
+configuration, runtime, or migration layers. Warn when two tools own the same
+field.

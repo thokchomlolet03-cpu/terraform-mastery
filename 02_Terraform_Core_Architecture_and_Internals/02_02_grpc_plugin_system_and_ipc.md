@@ -1,136 +1,151 @@
-# 02.02 The gRPC Plugin Architecture & Inter-Process Communication (IPC) 🔌⚙️
+# 02.02 Terraform Core and provider plugins
 
-> **"Terraform Core does not know what an AWS EC2 instance, an Azure VNet, or a Google Cloud Storage bucket is. It knows nothing about cloud APIs. All cloud logic is completely delegated to standalone binary executables communicating via gRPC over local Unix domain sockets."**
+> Terraform Core coordinates the run; provider plugins supply schemas and
+> resource-specific behavior through a versioned protocol.
 
----
+## Why this matters
 
-## 1. The Core Problem: Why Monolithic Cloud Tooling Fails
+Terraform can manage many APIs without embedding every product SDK in the CLI.
+This boundary also explains why `terraform init` installs providers, why provider
+versions affect plans, and why a provider crash is different from a Terraform
+language error.
 
-If Terraform was built as a single monolithic binary containing the code for AWS, Azure, Google Cloud, Kubernetes, Datadog, GitHub, and 3,000+ other providers:
+## Learning outcomes
 
-1. **Massive Binary Bloat**: The binary would be tens of gigabytes in size.
-2. **Dependency Hell**: Cloud SDKs frequently conflict in their transitive Go dependencies (e.g., conflicting versions of `google.golang.org/protobuf` or `aws-sdk-go`).
-3. **Stifled Innovation**: A bug fix or new feature in the Azure provider would require compiling, testing, and releasing a new version of Terraform Core itself.
+After this lesson, you should be able to:
 
-**The Solution**: Strict architectural separation of concerns using **HashiCorp `go-plugin`** over **gRPC Inter-Process Communication (IPC)**.
+- assign responsibilities to Terraform Core and to a provider;
+- distinguish provider installation, startup, configuration, planning, and apply;
+- explain why provider schemas are needed before planning resource changes;
+- interpret provider logs without treating the transport as a public interface;
+- describe how the dependency lock file constrains provider selection.
 
----
+## Analogy: an architect and licensed specialists
 
-## 2. The Architecture Overview: Core vs. Plugin
+An architect coordinates a building plan but asks electrical and structural
+specialists for domain rules and operations. Each specialist works through an
+agreed contract, so the architect does not need to contain every specialty.
 
-```mermaid
-flowchart TD
-    subgraph User Space / Single OS Machine
-        A["Terraform Core<br/>(Single Go CLI Binary: /usr/local/bin/terraform)"]
-        
-        subgraph OS Inter-Process Communication Layer (IPC)
-            B["Unix Domain Socket / Named Pipe<br/>(e.g., /var/folders/.../tf-plugin-18492.sock)"]
-        end
+### Where the analogy breaks
 
-        subgraph Provider Plugin Executables (Child Processes)
-            C["AWS Provider Binary<br/>(.terraform/providers/.../terraform-provider-aws_v5.x)"]
-            D["Random Provider Binary<br/>(.terraform/providers/.../terraform-provider-random_v3.x)"]
-        end
-    end
+Provider plugins are executable programs, not independent decision-makers. Core
+still owns the overall configuration, dependency graph, run lifecycle, and state
+coordination. The plugin protocol and its compatibility guarantees matter; socket
+paths, process-launch mechanics, logs, and other transport details are not stable
+module-facing contracts.
 
-    subgraph Remote Cloud Control Planes (Over Internet)
-        E["AWS Control Plane API<br/>(https://ec2.us-east-1.amazonaws.com)"]
-    end
+## First-principles reconstruction
 
-    A <-->|gRPC Protocol / Protocol Buffers| B
-    B <--> C
-    B <--> D
-    C <-->|HTTPS REST/JSON (TLS 1.3)| E
-```
+### Inputs
 
----
+- `required_providers` source addresses and version constraints;
+- the dependency lock file's selected versions and checksums;
+- provider configuration and credentials;
+- Terraform configuration, prior state, and proposed values;
+- a protocol version supported by Core and the provider.
 
-## 3. The 4-Step Plugin Execution Lifecycle 🔄
+### Constraints
 
-### Step 1: Plugin Discovery and Download (`terraform init`)
-1. Terraform Core scans all `*.tf` files for `required_providers` blocks.
-2. It queries the registry (e.g., `registry.terraform.io/hashicorp/aws`).
-3. It downloads the target OS/architecture binary (e.g., `darwin_arm64` or `linux_amd64`) into the local `.terraform/providers/` directory.
-4. It computes the SHA-256 cryptographic hash of the binary and writes it into `.terraform.lock.hcl`.
+Core cannot validate provider-specific attributes or plan provider-managed
+objects without the provider schema and planning behavior. The provider cannot
+choose the entire run order because it sees operations through the protocol
+boundary rather than owning the full Terraform graph.
 
-### Step 2: Spawning the Child Process (`fork` + `execve`)
-When you run `terraform plan`, `apply`, or `validate`:
-1. Terraform Core executes standard OS system calls:
-   - **Linux/macOS**: `fork()` clones the parent process, followed by `execve(".terraform/providers/.../terraform-provider-aws", ...)` to start the provider binary.
-2. The child process launches as a separate OS process with its own PID, isolated virtual memory space, and file descriptors.
+### Transformation
 
-```
-Process Hierarchy in OS:
-PID 41200: /usr/local/bin/terraform apply
-  ├── PID 41205: .terraform/providers/.../terraform-provider-aws_v5.35.0_x5
-  └── PID 41206: .terraform/providers/.../terraform-provider-random_v3.6.0_x5
-```
+`terraform init` resolves and installs suitable provider packages. Commands that
+need a provider start its executable and negotiate a supported protocol. Core asks
+for schemas, validates configuration, and sends operation requests. During apply,
+the provider translates an approved resource change into calls to its target API
+and returns the resulting state and diagnostics.
 
-### Step 3: The Handshake & Magic Cookie 🍪
-How does Core prevent unauthorized binaries from connecting to its IPC socket?
-- Core sets an internal environment variable containing a shared secret "magic cookie":
-  `TF_PLUGIN_MAGIC_COOKIE=d302bf70086d1380...`
-- The provider binary starts up, binds to a newly created Unix domain socket (or localhost TCP port on Windows), and outputs the socket path and its TLS certificate fingerprint over `stdout`.
-- Core reads this handshake line from `stdout`, verifies the magic cookie, and establishes a secure, mutually authenticated TLS gRPC connection over the local socket.
+### Outputs
 
-### Step 4: The gRPC Protocol Buffer Contract
-Once connected, Core and the Plugin communicate strictly using predefined Protocol Buffer (Protobuf) RPC services:
+Provider responses include schemas, planned values, applied state, and
+diagnostics. Core combines these with the rest of the graph and persists state at
+appropriate checkpoints.
 
-```protobuf
-// Standard HashiCorp Provider Protocol (Simplified)
-service Provider {
-  rpc GetProviderSchema(GetProviderSchema.Request) returns (GetProviderSchema.Response);
-  rpc ValidateResourceTypeConfig(ValidateResourceTypeConfig.Request) returns (ValidateResourceTypeConfig.Response);
-  rpc ConfigureProvider(ConfigureProvider.Request) returns (ConfigureProvider.Response);
-  rpc PlanResourceChange(PlanResourceChange.Request) returns (PlanResourceChange.Response);
-  rpc ApplyResourceChange(ApplyResourceChange.Request) returns (ApplyResourceChange.Response);
-  rpc ReadResource(ReadResource.Request) returns (ReadResource.Response);
-  rpc Stop(Stop.Request) returns (Stop.Response);
-}
-```
-
----
-
-## 4. Why Local Validation Requires No Network Calls 🤝
-
-A common question from engineers: *"Why does `terraform validate` run so fast, even with no internet connection?"*
+## Execution model
 
 ```mermaid
 sequenceDiagram
-    autonumber
-    participant Core as Terraform Core (Go Engine)
-    participant Plugin as Provider Plugin Process (gRPC)
-    participant Cloud as Remote AWS Cloud API
-
-    Core->>Plugin: gRPC Call: GetProviderSchema()
-    Note over Plugin: Reads internal Go structs defining schema
-    Plugin-->>Core: Returns complete schema (types, required fields, validations)
-    Note over Core: Core matches AST against Schema in RAM.<br/>No internet or AWS credentials required!
-    Core->>Core: Validates all arguments, block names, and type constraints
-    Note over Cloud: (Zero Network Packets Sent to AWS)
+    participant Operator
+    participant Core as Terraform Core
+    participant Provider as Provider plugin
+    participant API as Target API
+    Operator->>Core: terraform plan
+    Core->>Provider: Start and negotiate protocol
+    Core->>Provider: Get schemas and validate configuration
+    Core->>Provider: Read/plan provider-managed objects
+    Provider->>API: Read when the operation requires remote data
+    API-->>Provider: Current object data
+    Provider-->>Core: Planned values and diagnostics
+    Core-->>Operator: Proposed plan
+    Note over API: Proposed changes are not applied by plan
 ```
 
-Because Core receives the entire schema definition over gRPC from the local plugin binary on disk, it validates attribute names, required parameters, and type constraints entirely within local memory.
+## Worked example
 
----
+```hcl
+terraform {
+  required_providers {
+    local = {
+      source  = "hashicorp/local"
+      version = "~> 2.0"
+    }
+  }
+}
 
-## 5. Tracing the gRPC Protocol in Real-Time 🔬
-
-You can observe these gRPC calls and JSON payloads directly by setting the trace environment variable:
-
-```bash
-export TF_LOG=TRACE
-terraform plan
+resource "local_file" "example" {
+  filename = "${path.module}/example.txt"
+  content  = "provider boundary"
+}
 ```
 
-In the terminal output, you will see raw diagnostic logs:
+Core understands the generic `resource` construct. The local provider defines the
+`local_file` schema and implements how that resource is planned, created, read,
+updated, and deleted.
 
-```text
-[DEBUG] plugin: starting plugin: path=.terraform/providers/.../terraform-provider-aws
-[DEBUG] plugin: plugin process exited: path=.terraform/providers/...
-[TRACE] GRPCProvider: GetProviderSchema
-[TRACE] GRPCProvider: PlanResourceChange
-[DEBUG] [aws-sdk-go] DEBUG: Request ec2/DescribeInstances Details: ...
-```
+## Safe experiment
 
-This decoupled gRPC architecture is why Terraform is universally extensible to any API on earth.
+1. In Lab 01, move `.terraform/` to a temporary backup only when no Terraform
+   process is running and no local artifact is needed.
+2. Run `terraform init` and observe the installed provider path and lockfile.
+3. Run `terraform providers schema -json` and identify one required, optional,
+   computed, and sensitive attribute if the schema contains each kind.
+4. Run a plan with `TF_LOG=DEBUG`; capture only the provider lifecycle lines and
+   redact paths or environment data before sharing.
+5. Unset `TF_LOG`, remove the temporary backup if it is no longer needed, and run
+   the verifier.
+
+## Failure laboratory
+
+Change the required provider constraint to a version range incompatible with the
+locked selection. Predict whether normal initialization or `init -upgrade` can
+resolve it. Read the diagnostic, then restore the original constraint and lockfile.
+
+## Retrieval questions
+
+1. What does Core know that an individual provider does not?
+2. Why is a provider schema needed during validation and planning?
+3. What is the difference between installing and configuring a provider?
+4. Why should lessons avoid depending on an exact socket path or log message?
+5. When can `plan` still cause remote read requests without applying changes?
+
+## Teach-back prompt
+
+Trace one resource from `required_providers` through initialization, planning, and
+apply. Identify the owner of each decision and the evidence you can inspect.
+
+## Official sources
+
+- [Terraform Core architecture](https://github.com/hashicorp/terraform/blob/main/docs/architecture.md)
+- [Terraform plugin protocol](https://developer.hashicorp.com/terraform/plugin/terraform-plugin-protocol)
+- [Provider requirements](https://developer.hashicorp.com/terraform/language/providers/requirements)
+- [`terraform providers schema`](https://developer.hashicorp.com/terraform/cli/commands/providers/schema)
+
+## Website storyboard
+
+Use a split-screen sequence: Core on the left, one provider in the center, and a
+target API on the right. A command selector reveals which messages and remote
+effects are possible during `init`, `validate`, `plan`, and `apply`.

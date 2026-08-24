@@ -1,30 +1,42 @@
-# The True Mastery of Terraform: A First-Principles Journey 🏛️⚡
+# Terraform Mastery: Learn the Model, Then the Syntax
 
-> **"If you cannot explain what happens at the hardware, kernel, network, graph-traversal, and gRPC provider plugin layers, you do not understand the tool—you have merely memorized its syntax."**
-
-Welcome to the definitive, deep-dive engineering curriculum and documented journey of **True Mastery of Terraform**. This repository is built from the ground up for engineers who refuse to accept buzzwords, hand-waving explanations, or surface-level tutorials.
+Terraform becomes easier when you can predict what it will do before you run it.
+This curriculum develops that ability through official sources, carefully bounded
+analogies, first-principles reasoning, visual execution models, safe experiments,
+and retrieval practice.
 
 This is a standalone educational project, not deployment infrastructure for the
 Friction Hunter or Token Cosmos products. Its boundary and contribution rules are
 defined in [docs/REPOSITORY_SCOPE.md](docs/REPOSITORY_SCOPE.md).
 
----
+## Start here
 
-## 🧭 The First-Principles Framework
+1. Read the [learning method](docs/LEARNING_METHOD.md).
+2. Follow the [study plan](STUDY_PLAN.md) in order.
+3. Type and predict every example before running it.
+4. Record evidence in the lesson's retrieval and teach-back sections.
+5. Use [the source map](docs/SOURCE_MAP.md) when a claim needs verification.
 
-Every concept, command, edge case, and architectural failure mode in this repository is analyzed using the **4-Step First-Principles Framework**:
+The curriculum is being migrated lesson by lesson. The
+[rewrite register](docs/REWRITE_STATUS.md) distinguishes source-reviewed lessons
+from legacy notes so that draft material is never mistaken for verified guidance.
+
+## The learning loop
 
 ```mermaid
 flowchart LR
-    A["1. The Core Problem<br/>(The 'Why')"] --> B["2. Low-Level Mechanics<br/>(Hardware / Kernel / Network)"]
-    B --> C["3. The Abstraction Layer<br/>(Engine Bridge & AST / gRPC)"]
-    C --> D["4. High-Level Outcome<br/>(State, Idempotency & Failure Modes)"]
+    A["Official source"] --> B["Bounded analogy"]
+    B --> C["First principles"]
+    C --> D["Visual model"]
+    D --> E["Safe experiment"]
+    E --> F["Recall and teach-back"]
+    F --> A
 ```
 
-1. **The Core Problem (The "Why")**: What physical, architectural, or distributed systems limitation existed before this mechanism was invented? Why did previous scripting approaches fail or corrupt state at scale?
-2. **The Low-Level Mechanism (The "How at the Base")**: What happens under the hood? How do quartz crystals, hardware timer interrupts, CPU context switches, TCP/TLS sockets, gRPC IPC pipes, and file descriptors execute the operation?
-3. **The Abstraction Layer (The Bridge)**: How does the Terraform Go Core engine translate human declarations into an Abstract Syntax Tree (AST), construct a Directed Acyclic Graph (DAG), negotiate schemas over gRPC, and map logical addresses to physical cloud IDs?
-4. **The High-Level Behavior (The Practical Outcome)**: How do 3-way reconciliation, distributed mutex locking, lifecycle rules, blast radius isolation, zero-downtime refactoring, and **$0.00 cloud deployment architectures** prevent catastrophic outages and runaway bills in enterprise production environments?
+An analogy is a temporary bridge, not evidence. Every lesson states where its
+analogy stops matching Terraform, then tests the real behavior with a reproducible
+experiment. See [the lesson template](docs/LESSON_TEMPLATE.md) for the required
+structure.
 
 ---
 
@@ -32,8 +44,8 @@ flowchart LR
 
 | Module | Title | Core Focus & Senior-Level Topics |
 | :--- | :--- | :--- |
-| **[01](01_Foundations_The_Physical_and_OS_Reality/)** | **[Foundations: The Physical & OS Reality](01_Foundations_The_Physical_and_OS_Reality/01_01_automation_first_principles.md)** | Quartz crystals, hardware timer interrupts (`IRQ 0`), CPU scheduling, cloud control plane REST APIs, and IaC taxonomy (Imperative vs Declarative, Push vs Pull, Mutable vs Immutable). |
-| **[02](02_Terraform_Core_Architecture_and_Internals/)** | **[Terraform Core Architecture & Internals](02_Terraform_Core_Architecture_and_Internals/02_01_core_engine_ast_and_dag.md)** | Go AST parser, DAG engine, gRPC plugin IPC over Unix domain sockets, and disk artifacts (`.terraform/`, `.terraform.lock.hcl`, `terraform.tfstate`). |
+| **[01](01_Foundations_The_Physical_and_OS_Reality/)** | **[Automation & Control-Plane Foundations](01_Foundations_The_Physical_and_OS_Reality/01_01_automation_first_principles.md)** | Repeatable execution, cloud control planes, Terraform Core/provider boundaries, and choosing the correct automation model. |
+| **[02](02_Terraform_Core_Architecture_and_Internals/)** | **[Terraform Core Architecture & Internals](02_Terraform_Core_Architecture_and_Internals/02_01_core_engine_ast_and_dag.md)** | Operation graphs, Core/provider responsibilities, versioned plugin protocol, and correct handling of local artifacts. |
 | **[03](03_The_Reconciliation_Engine_and_State_Machine/)** | **[The Reconciliation Engine & State Machine](03_The_Reconciliation_Engine_and_State_Machine/03_01_three_way_merge_algorithm.md)** | The 3-Way Merge Algorithm ($D \times P \times R$), Provider Plugin Go CRUD interface, and DAG parallel thread pool execution (`-parallelism=10`). |
 | **[04](04_HCL_Language_Grammar_and_Expressions/)** | **[HCL Grammar, Expressions & Validation](04_HCL_Language_Grammar_and_Expressions/04_01_hcl_grammar_blocks_and_schema.md)** | Grammar primitives, schema negotiation over IPC, 6 foundational blocks, `count` vs `for_each`, variable precedence hierarchy, custom validations (`precondition`, `postcondition`), **Cartesian matrixes (`setproduct`, `flatten`)**, and **defensive evaluation (`try`, `can`)**. |
 | **[05](05_State_Management_Locking_and_Drift/)** | **[State Management, Locking & Drift](05_State_Management_Locking_and_Drift/05_01_state_file_internals.md)** | JSON state schema (`serial`, `lineage`), S3 + DynamoDB MD5 mutex locking, out-of-band drift reconciliation, and plaintext secrets mitigation. |

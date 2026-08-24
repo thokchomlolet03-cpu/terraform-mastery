@@ -1,167 +1,148 @@
-# 02.01 Terraform Core Engine: AST Parsing & Directed Acyclic Graph (DAG) 🧠⚡
+# 02.01 From configuration to an operation graph
 
-> **"Terraform is not a linear script interpreter. It is a graph execution engine written in Go that compiles HCL text into an Abstract Syntax Tree, computes a Directed Acyclic Graph, and executes nodes concurrently via topological sorting."**
+> Terraform uses references and provider schemas to build a graph for the current
+> operation; file order is not execution order.
 
----
+## Why this matters
 
-## 1. The Core Problem: Why Linear Execution Breaks at Scale
+Most mistakes about Terraform ordering begin with reading `.tf` files as a shell
+script. Terraform combines the configuration files in a module, evaluates
+expressions in context, expands resource instances, and constructs a graph for a
+particular operation. Understanding that model explains concurrency, unknown
+values, cycle errors, and why moving a block within a file normally changes
+nothing.
 
-When managing hundreds of interdependent cloud resources, a linear top-to-bottom interpreter suffers from severe architectural flaws:
+## Learning outcomes
 
-1. **Catastrophic Latency**: If each cloud API call takes 30 seconds to provision (e.g., an RDS cluster or an EKS node group), 50 independent resources executed sequentially would take **25 minutes**.
-2. **Fragile Explicit Ordering**: If the engineer writes `resource "aws_instance" "web"` on line 1 and `resource "aws_subnet" "main"` on line 50, a naive interpreter would fail immediately because the subnet does not yet exist.
-3. **Deadlocks and Cycles**: Without mathematical graph analysis, circular dependencies between resources crash the provisioning process midway, leaving orphaned infrastructure.
+After this lesson, you should be able to:
 
-To solve this, Terraform decouples **configuration declaration** from **execution ordering** using Graph Theory.
+- distinguish source syntax, configuration objects, resource instances, and graph nodes;
+- infer dependencies from expression references;
+- explain the narrow purpose of `depends_on`;
+- read a graph without assuming every node is a remote resource;
+- diagnose a simple dependency cycle.
 
----
+## Analogy: a construction dependency board
 
-## 2. The Internal Compilation Pipeline: From HCL to Executable Graph
+A project manager may schedule painting only after the wall exists, while ordering
+unrelated furniture at the same time. The written order of tasks on the board does
+not determine the work order; prerequisites do.
 
-When you execute `terraform plan` or `terraform apply`, Terraform Core processes your files through four discrete compilation phases:
+### Where the analogy breaks
 
-```mermaid
-flowchart TD
-    A["1. HCL Source Files (*.tf)"] --> B["2. Lexer & Parser (HCL2 Engine in Go)"]
-    B --> C["3. Abstract Syntax Tree (AST) & Config Object"]
-    C --> D["4. Dependency Reference Scanner (Attribute Cross-References)"]
-    D --> E["5. Directed Acyclic Graph (DAG) Construction"]
-    E --> F["6. Cycle Detection & Graph Reduction (Transitive Reduction)"]
-    F --> G["7. Topological Sort & Concurrent Thread Pool Execution"]
-```
+Terraform does not maintain one permanent project board. It builds and transforms
+graphs for specific operations. Graph nodes can represent provider configuration,
+resource-instance operations, expansion, outputs, and other internal work—not
+only visible infrastructure objects. Exact node types and transformations are
+implementation details and can change between Terraform versions.
 
----
+## First-principles reconstruction
 
-## 3. Phase 1 & 2: Parsing & The Abstract Syntax Tree (AST)
+### Inputs
 
-Terraform Core uses HashiCorp's `hcl/v2` parser in Go:
-1. **Lexical Analysis (Tokenization)**: Converts raw UTF-8 text characters into a stream of tokens (`TOKEN_BLOCK_TYPE`, `TOKEN_IDENTIFIER`, `TOKEN_STRING`, `TOKEN_EQUAL`, `TOKEN_O_BRACE`).
-2. **AST Generation**: Builds an in-memory Abstract Syntax Tree representing the hierarchical structure of blocks, labels, and expression trees:
+- all configuration files in the current module and referenced child modules;
+- variable values and workspace context;
+- provider schemas and provider configurations;
+- prior state and, depending on the command and options, refreshed remote data;
+- the requested operation, such as validate, plan, apply, or destroy.
 
-```
-Source HCL:
-resource "aws_instance" "web" {
-  subnet_id = aws_subnet.app.id
-  ami       = "ami-12345"
-}
+### Constraints
 
-Generated AST Node:
-BlockNode (Type: "resource", Labels: ["aws_instance", "web"])
- ├── AttributeNode (Key: "subnet_id", Value: ScopeTraversalExpr [aws_subnet, app, id])
- └── AttributeNode (Key: "ami", Value: LiteralValueExpr ["ami-12345"])
-```
+An expression that reads another object's attribute cannot be evaluated before
+the producing operation makes that value available. Provider configuration must
+be ready before provider-managed operations. A valid execution order cannot exist
+when required dependencies form an unbreakable cycle.
 
-During this parsing phase, Terraform does not yet evaluate expressions (like `aws_subnet.app.id`) because the value of `id` is computed dynamically by the remote cloud API later during execution.
+### Transformation
 
----
+Terraform loads and decodes configuration, evaluates what it can, creates
+operation-specific nodes, adds dependency edges, validates that the graph has no
+cycles, and walks ready nodes with bounded parallelism. The official internals
+documentation describes the graph-building stages; it does not promise a public
+API for a particular topological-sort algorithm.
 
-## 4. Phase 3 & 4: Constructing the Directed Acyclic Graph (DAG)
+### Outputs
 
-Once the AST is built, Terraform constructs a **Directed Acyclic Graph (DAG)**:
+The result depends on the command: diagnostics, a proposed plan, applied remote
+operations and new state, or a DOT representation from `terraform graph`.
 
-$$\mathcal{G} = (\mathcal{V}, \mathcal{E})$$
-
-- $\mathcal{V}$ (Vertices / Nodes): Represent resources, providers, variables, outputs, and modules.
-- $\mathcal{E}$ (Edges / Directed Arrows): Represent dependencies ($A \rightarrow B$ means *"$A$ depends on $B$, so $B$ must be evaluated before $A$"*).
-
-### How Dependencies are Inferred (Implicit vs. Explicit):
-
-```mermaid
-flowchart RL
-    subgraph Implicit Dependency via Attribute Reference
-        VPC["aws_vpc.main"]
-        Subnet["aws_subnet.app<br/>(vpc_id = aws_vpc.main.id)"]
-        Instance["aws_instance.web<br/>(subnet_id = aws_subnet.app.id)"]
-
-        Subnet --> VPC
-        Instance --> Subnet
-    end
-```
-
-1. **Implicit Dependencies (Automatic)**: When `aws_instance.web` references `aws_subnet.app.id`, the AST scanner detects the cross-reference and automatically adds an edge from `aws_instance.web` to `aws_subnet.app`.
-2. **Explicit Dependencies (`depends_on`)**: Used when a dependency exists due to a side-effect that is invisible in attribute references (e.g., an IAM Role Policy attachment must propagate before an EKS cluster initializes).
-
----
-
-## 5. Phase 5: Topological Sorting & Graph Traversal Algorithm ⚡
-
-To determine the exact sequence of concurrent execution, Terraform uses **Kahn's Algorithm** for topological sorting:
-
-```
-Topological Sort Steps:
-1. Identify all nodes with In-Degree = 0 (nodes with zero dependencies).
-2. Dispatch those nodes concurrently to the worker pool (default concurrency: 10 threads).
-3. When a node completes:
-   - Record its computed attributes (e.g., allocated subnet-id="subnet-08123").
-   - Remove the completed node and its outgoing edges from the graph.
-4. Repeat Step 1 with newly freed nodes until all nodes in the DAG are processed.
-```
-
-### Visualizing Parallel Execution:
-
-```mermaid
-flowchart TD
-    subgraph In-Degree = 0 (Executed in Parallel at Step 1)
-        NodeVPC["aws_vpc.primary"]
-        NodeS3["aws_s3_bucket.logs"]
-        NodeKMS["aws_kms_key.encryption"]
-    end
-
-    subgraph Step 2 (Unblocked after VPC completes)
-        NodeSubnet1["aws_subnet.public_1"]
-        NodeSubnet2["aws_subnet.public_2"]
-    end
-
-    subgraph Step 3 (Unblocked after Subnets & KMS complete)
-        NodeRDS["aws_db_instance.db"]
-        NodeEC2["aws_instance.web"]
-    end
-
-    NodeVPC --> NodeSubnet1
-    NodeVPC --> NodeSubnet2
-    NodeSubnet1 --> NodeEC2
-    NodeSubnet2 --> NodeRDS
-    NodeKMS --> NodeRDS
-    NodeS3 --> NodeEC2
-```
-
-Notice that `aws_s3_bucket.logs` and `aws_vpc.primary` run **simultaneously on separate Go goroutines**.
-
----
-
-## 6. Graph Failure Modes: Cycles & Deadlocks 🛑
-
-If two resources depend on each other directly or cyclically:
+## Execution model
 
 ```mermaid
 flowchart LR
-    A["aws_security_group.app"] -->|references| B["aws_security_group.db"]
-    B -->|references| A
+    S["HCL source files"] --> C["Decoded configuration"]
+    P["Provider schemas"] --> C
+    V["Variables and state"] --> I["Instances and known/unknown values"]
+    C --> I
+    I --> G["Operation-specific graph"]
+    G --> X{"Cycle?"}
+    X -->|Yes| E["Diagnostic: no valid ordering"]
+    X -->|No| W["Walk ready nodes with bounded parallelism"]
 ```
 
-```
-Error: Cycle: aws_security_group.app, aws_security_group.db
-```
+## Worked example
 
-### The Mechanism of Failure:
-When the topological sorting algorithm runs, it detects that the sub-graph has **no nodes with In-Degree = 0**. The algorithm terminates immediately because a valid topological ordering is mathematically impossible.
+```hcl
+resource "local_file" "message" {
+  filename = "${path.module}/message.txt"
+  content  = "hello"
+}
 
-### Production Solution:
-Break the cycle by extracting the circular attribute into a standalone child resource:
-- Replace inline security group rules with standalone `aws_security_group_rule` resources that attach to the parent security groups asynchronously.
-
----
-
-## 7. Inspecting Your DAG in the Terminal 🔍
-
-You can output the raw Graphviz Dot notation of your Terraform DAG:
-
-```bash
-# Output DOT syntax
-terraform graph
-
-# Render directly to a visual PNG image
-terraform graph | dot -Tpng -o graph.png
+output "message_path" {
+  value = local_file.message.filename
+}
 ```
 
-Understanding this graph engine is the foundation for mastering how Terraform provisions thousands of resources safely at maximum concurrency.
+The output expression creates a dependency because it reads an attribute of
+`local_file.message`. Placing the `output` block first would not reverse that
+dependency.
+
+Use `depends_on` only for a dependency Terraform cannot infer from expressions.
+Broad explicit dependencies can make more values unknown during planning and can
+reduce safe concurrency.
+
+## Safe experiment
+
+Use Lab 02; it creates local files and random values rather than paid cloud
+resources.
+
+1. Draw the expected dependency graph from the references.
+2. Run `terraform init` and `terraform graph`.
+3. Render the DOT output with Graphviz if installed.
+4. Compare your drawing with the output, noting internal nodes Terraform adds.
+5. Move a block to a different position and confirm that references, not file
+   order, preserve the meaningful dependency.
+6. Run `terraform test` and clean up local artifacts.
+
+## Failure laboratory
+
+Create two local values or resources with mutual references. Predict the earliest
+command that can report the cycle, run it, and record the complete dependency path
+from the diagnostic. Restore the valid configuration afterward.
+
+## Retrieval questions
+
+1. Why is “Terraform executes top to bottom” incorrect?
+2. What information creates an implicit dependency?
+3. Why can excessive `depends_on` make a plan less precise?
+4. Why should internal graph node types not become a module interface?
+5. What makes a dependency cycle impossible to schedule?
+
+## Teach-back prompt
+
+Explain how three resources can be declared in one order, planned in dependency
+order, and partially operated in parallel. Then explain what evidence you would
+inspect rather than guessing.
+
+## Official sources
+
+- [Terraform dependency graph internals](https://developer.hashicorp.com/terraform/internals/graph)
+- [References to named values](https://developer.hashicorp.com/terraform/language/expressions/references)
+- [`depends_on` meta-argument](https://developer.hashicorp.com/terraform/language/meta-arguments/depends_on)
+- [`terraform graph`](https://developer.hashicorp.com/terraform/cli/commands/graph)
+
+## Website storyboard
+
+Let the learner rearrange HCL blocks and predict whether the graph changes. A
+second control adds and removes expression references so the dependency arrows,
+unknown values, and ready-node set change for the correct reason.

@@ -1,135 +1,142 @@
-# 02.03 Filesystem Artifacts Deep-Dive: `.terraform/`, Lockfiles & State 💾
+# 02.03 Terraform's local artifacts
 
-> **"Running Terraform commands leaves deterministic physical artifacts on your local storage drive. Understanding the cryptographic, binary, and relational schema of these three artifacts is essential for production security and state integrity."**
+> Configuration, installed dependencies, dependency selections, plans, and state
+> have different lifecycles and must not share one Git or security policy.
 
----
+## Why this matters
 
-## 1. The Three Critical Disk Artifacts
+A repository can be reproducible while still leaking secrets or committing
+machine-specific files. Correct artifact classification prevents both mistakes.
+It also makes CI caches, incident recovery, and provider upgrades easier to
+reason about.
 
-When working with Terraform in any directory, three primary artifacts are read from and written to the filesystem:
+## Learning outcomes
 
-```
-Your Project Root:
-├── main.tf
-├── .terraform/                  ──► 1. Plugin Binary Cache & Backend Config
-├── .terraform.lock.hcl          ──► 2. Cryptographic Dependency Lockfile
-└── terraform.tfstate            ──► 3. Logical-to-Physical JSON State Database
-```
+After this lesson, you should be able to:
 
----
+- distinguish configuration, `.terraform/`, `.terraform.lock.hcl`, plan files, and state;
+- decide which artifacts belong in version control;
+- explain what the lock file does and does not guarantee;
+- identify why state and saved plans require sensitive-data controls;
+- rebuild disposable artifacts without deleting authoritative state.
 
-## 2. Artifact 1: The `.terraform/` Cache Directory
+## Analogy: source recipe, pantry, receipt, and inventory ledger
 
-Created automatically when you run `terraform init`.
+Configuration is the recipe. `.terraform/` is a local pantry of installed tools
+and working metadata. The dependency lock file is a receipt recording chosen
+provider packages and checksums. State is an inventory ledger connecting
+Terraform addresses to managed objects and recorded attributes.
 
-```
-.terraform/
-├── environment                  # Active workspace name (e.g. "default" or "production")
-├── terraform.tfstate            # Local record of backend configuration (e.g. S3 bucket name, region)
-└── providers/                   # Downloaded Go binary plugins
-    └── registry.terraform.io/
-        └── hashicorp/
-            └── aws/
-                └── 5.35.0/
-                    └── darwin_arm64/
-                        └── terraform-provider-aws_v5.35.0_x5  <-- Executable Go Binary (~450MB)
-```
+### Where the analogy breaks
 
-### Key Engineering Rules:
-- **Never commit `.terraform/` to Git**: It contains architecture-specific compiled binaries (`darwin_arm64`, `linux_amd64`) and local backend cache.
-- **Global Plugin Caching**: To avoid downloading gigabytes of provider binaries for every project directory, configure a shared global cache in your `~/.terraformrc` (Unix) or `%APPDATA%/terraform.rc` (Windows):
-  ```hcl
-  plugin_cache_dir = "$HOME/.terraform.d/plugin-cache"
-  ```
+State is not merely a human-readable list, and its JSON representation is an
+internal format rather than a public editing interface. A saved plan may contain
+configuration, values, and sensitive data. The lock file verifies selected
+provider packages against recorded checksums but does not prove that provider
+source code is safe or make every execution environment identical.
 
----
+## First-principles reconstruction
 
-## 3. Artifact 2: `.terraform.lock.hcl` (Dependency Lockfile & Cryptographic Pinning)
+### Inputs
 
-Introduced in Terraform 0.14, `.terraform.lock.hcl` protects against **dependency poisoning and supply-chain attacks**.
+- checked-in `.tf` and `.tf.json` configuration;
+- provider source addresses and version constraints;
+- backend configuration and workspace selection;
+- a prior lock file and prior state, if they exist;
+- the current platform and Terraform version.
 
-```hcl
-# .terraform.lock.hcl
-provider "registry.terraform.io/hashicorp/aws" {
-  version     = "5.35.0"
-  constraints = "~> 5.30"
-  hashes = [
-    "h1:fU7XpQe8Jz1wKx...",       # Official HashiCorp zip checksum
-    "zh:3a91b2c4e5d6f789...",     # Platform-specific zip archive hash
-    "zh:7c8d9e0f1a2b3c4d..."
-  ]
-}
-```
+### Constraints
 
-### The `h1:` Cryptographic Hash Scheme:
-- `h1:` represents **Hash Scheme 1** (SHA-256 HMAC of the unzipped binary directory contents).
-- It ensures that the exact byte-stream executed on your CI/CD runner is bit-for-bit identical to what was vetted and tested on the developer's laptop.
-- **Always commit `.terraform.lock.hcl` to Git**: This guarantees deterministic compilation across all machines in your organization.
-- **Updating Providers**: If you change version constraints in code, you must explicitly run `terraform init -upgrade` to recalculate hashes.
+Installed packages can differ by operating system and CPU architecture. State can
+contain credentials or sensitive values even when outputs are marked `sensitive`.
+Backend working metadata may contain information that should not be published.
 
----
+### Transformation
 
-## 4. Artifact 3: `terraform.tfstate` (The JSON Address Book)
+`terraform init` prepares the working directory, installs modules and providers,
+and creates or updates dependency selections. Planning can create an opaque saved
+plan. Apply updates authoritative state as operations complete. Backend choice
+determines whether authoritative state is local or remote;
+`.terraform/terraform.tfstate` can instead be local backend metadata and must not
+be confused with managed-object state.
 
-The `.tfstate` file is a local or remote JSON database that maps your human-readable HCL logical addresses to physical cloud vendor IDs.
+### Outputs
 
-### Anatomical Breakdown of `.tfstate` JSON:
+| Artifact | Typical policy | Reason |
+| --- | --- | --- |
+| Terraform configuration | Commit | Reviewed source input |
+| `.terraform/` | Ignore; rebuild with `init` | Machine/work-directory-specific dependencies and metadata |
+| `.terraform.lock.hcl` | Commit for normal root modules | Repeats provider selections and verifies packages with recorded checksums |
+| `terraform.tfstate*` | Never commit | Authoritative operational data that can include secrets |
+| Saved plan files | Never commit; protect and expire | Opaque execution artifact that can contain sensitive values |
+| Crash logs and debug logs | Ignore and inspect before sharing | May include configuration or sensitive runtime data |
 
-```json
-{
-  "version": 4,
-  "terraform_version": "1.7.4",
-  "serial": 18,
-  "lineage": "c8a1e945-31b2-4d7a-8f92-019284716281",
-  "outputs": {
-    "vpc_id": {
-      "value": "vpc-0891a2b3c4d5e",
-      "type": "string"
-    }
-  },
-  "resources": [
-    {
-      "mode": "managed",
-      "type": "aws_subnet",
-      "name": "public_1",
-      "provider": "provider[\"registry.terraform.io/hashicorp/aws\"]",
-      "instances": [
-        {
-          "schema_version": 1,
-          "attributes": {
-            "id": "subnet-09f1a2b3c4d5",
-            "cidr_block": "10.0.1.0/24",
-            "vpc_id": "vpc-0891a2b3c4d5e",
-            "tags": {
-              "Environment": "Production",
-              "Name": "Public-Subnet-1"
-            }
-          },
-          "sensitive_attributes": [],
-          "private": "eyJlMmJmYjczMC1lY2FhLTExZTYtOGY4OC0zNDM2M2JjN2M0YzAiOnsiY3JlYXRlIjo2MDAwMDAwMDAwMDAsImRlbGV0ZSI6MTIwMDAwMDAwMDAwMH19",
-          "dependencies": [
-            "aws_vpc.main"
-          ]
-        }
-      ]
-    }
-  ],
-  "check_results": null
-}
+## Execution model
+
+```mermaid
+flowchart TD
+    G["Git: configuration + dependency lock"] --> I["terraform init"]
+    I --> D[".terraform/: installed dependencies + working metadata"]
+    L["Authoritative state: protected local or remote backend"] --> P["terraform plan"]
+    D --> P
+    G --> P
+    P --> S["Optional saved plan: sensitive, short-lived"]
+    S --> A["terraform apply"]
+    A --> L
 ```
 
-### Critical Fields Explained:
-1. **`serial` (Monotonic Counter)**: Increments by 1 on every successful state write. If a client attempts to push state with `serial: 17` when the backend already has `serial: 18`, Terraform rejects the write to prevent state overwrites.
-2. **`lineage` (UUID)**: A unique identifier created when the state database is first initialized. Prevents accidentally overwriting the state of Stack A with the state of Stack B.
-3. **`resources[].instances[].attributes.id`**: The physical ID returned by the cloud API (`subnet-09f1a2b3c4d5`).
-4. **`resources[].instances[].dependencies`**: Records upstream dependencies to ensure accurate reverse ordering during destruction.
+## Worked example
 
----
+After initialization, inspect selections without reverse-engineering binaries:
 
-## 5. Summary Comparison of Disk Artifacts
+```bash
+terraform version
+terraform providers
+terraform providers lock -platform=darwin_arm64 -platform=linux_amd64
+git status --short
+```
 
-| Artifact | File Format | Commit to Git? | Role & Security Mechanism |
-| :--- | :--- | :--- | :--- |
-| **`.terraform/`** | Directory / Binaries | ❌ **NEVER** | Local provider plugin binary cache and local backend configuration. |
-| **`.terraform.lock.hcl`** | HCL Configuration | ✅ **MANDATORY** | Cryptographic hash pinning (`h1:`) preventing supply-chain attacks. |
-| **`terraform.tfstate`** | Structured JSON | ❌ **NEVER in Git** | Address book mapping logical HCL names to physical cloud IDs. Stored in encrypted remote object storage (S3/GCS) with locking. |
+Review lockfile changes exactly as dependency changes. Do not edit state with a
+text editor; use supported Terraform commands and take a protected backup before
+state operations.
+
+## Safe experiment
+
+1. In a clean copy of Lab 01, record `git status --short`.
+2. Run `terraform init` and classify every new path.
+3. Run `terraform plan -out=learning.tfplan` and inspect it with
+   `terraform show learning.tfplan`.
+4. Confirm `.gitignore` excludes the plan and state artifacts.
+5. Remove only the disposable saved plan, then run the lab verifier.
+
+## Failure laboratory
+
+Temporarily move `.terraform/` to a separate temporary directory and run
+`terraform plan`. Observe the initialization diagnostic. Restore or rerun
+`terraform init`; do not move or delete state as part of this exercise.
+
+## Retrieval questions
+
+1. Why is `.terraform/` reproducible but state may not be?
+2. What does committing `.terraform.lock.hcl` improve?
+3. What security property does the lock file not provide?
+4. Why can a saved plan require controls similar to state?
+5. How can `.terraform/terraform.tfstate` differ from root `terraform.tfstate`?
+
+## Teach-back prompt
+
+Given a directory containing `.tf`, `.terraform/`, a lock file, a saved plan, and
+state, explain which artifacts you would commit, cache, encrypt, expire, or rebuild.
+
+## Official sources
+
+- [`terraform init`](https://developer.hashicorp.com/terraform/cli/commands/init)
+- [Dependency lock file](https://developer.hashicorp.com/terraform/language/files/dependency-lock)
+- [State](https://developer.hashicorp.com/terraform/language/state)
+- [Sensitive data in state](https://developer.hashicorp.com/terraform/language/state/sensitive-data)
+- [Saved plan security warning](https://developer.hashicorp.com/terraform/cli/commands/plan#plan-file)
+
+## Website storyboard
+
+Build an artifact-classification exercise. Learners drag files into commit, cache,
+protect, expire, or rebuild columns and receive an explanation for each choice.
