@@ -35,6 +35,9 @@ rewritten_lessons=(
   "08_Production_Architecture_and_Enterprise_Design/08_04_policy_as_code_and_governance.md"
   "08_Production_Architecture_and_Enterprise_Design/08_05_native_testing_and_static_analysis.md"
   "08_Production_Architecture_and_Enterprise_Design/08_06_multi_region_cross_state_and_terragrunt.md"
+  "09_Exam_Mastery_HashiCorp_Certified_Associate_004/09_01_exam_mechanics_vs_syntax.md"
+  "09_Exam_Mastery_HashiCorp_Certified_Associate_004/09_02_tricky_scenarios_and_edge_case_drills.md"
+  "09_Exam_Mastery_HashiCorp_Certified_Associate_004/09_03_comprehensive_practice_and_validation_questions.md"
   "11_Peak_Mastery_Custom_Provider_Development/11_01_plugin_framework_architecture.md"
   "11_Peak_Mastery_Custom_Provider_Development/11_02_writing_a_custom_go_provider.md"
 )

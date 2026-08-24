@@ -1,87 +1,154 @@
-# 09.03 Comprehensive Associate (004) First-Principles Practice Questions 🧠📋
+# 09.03 Associate 004 practice and error review
 
-> **"Test your deep first-principles mastery. Each question tests low-level mechanics, state safety, and lifecycle behaviors rather than superficial trivia."**
+> Practice is useful only when every answer is mapped to an objective and every error changes the learner's mental model.
 
----
+## Why this matters
 
-### Question 1: Provider Plugin IPC & Validation
-**Q**: When you execute `terraform validate` on a machine with no internet connection and no AWS credentials configured, why does the validation succeed?
-- **A)** Terraform Core connects to AWS using cached credentials in `~/.aws/credentials`.
-- **B)** `terraform validate` skips schema checking and only validates JSON formatting.
-- **C)** Terraform Core forks the downloaded provider plugin binary as a local OS child process and requests its schema over gRPC IPC, validating the AST locally in memory.
-- **D)** `terraform validate` makes asynchronous calls to the HashiCorp Registry API.
+Large banks of untraceable questions reward pattern matching. A smaller balanced set with contrastive explanations exposes whether you understand Terraform's workflow, configuration, modules, state, maintenance, and HCP Terraform boundaries.
 
-> **Correct Answer: C**  
-> **First-Principles Reason**: The provider plugin on disk exports its schema over gRPC (`GetProviderSchema`). Core receives all argument types, required fields, and constraints locally over a Unix domain socket without network overhead.
+## Learning outcomes
 
----
+After this lesson, you should be able to:
 
-### Question 2: S3 + DynamoDB State Locking Mechanics
-**Q**: What mechanism does Terraform use to prevent two engineers from running `terraform apply` at the exact same millisecond against an S3 backend with DynamoDB locking?
-- **A)** S3 bucket object versioning.
-- **B)** A conditional `PutItem` API call in DynamoDB asserting that the `LockID` attribute does not already exist, acquiring an atomic distributed mutex.
-- **C)** An OS-level file lock using `flock()` on the local machine.
-- **D)** A Git commit lock on the remote repository.
+- answer all three published Associate question formats;
+- justify answers using a specific official objective;
+- identify why distractors are wrong;
+- classify errors by misconception rather than score alone;
+- turn weak areas into safe experiments and retrieval cards.
 
-> **Correct Answer: B**  
-> **First-Principles Reason**: DynamoDB provides atomic conditional writes (`attribute_not_exists(LockID)`). The second concurrent process receives a `ConditionalCheckFailedException` and halts immediately.
+## Analogy: reviewing a chess game
 
----
+The final score says who won; analysis explains which decisions were flawed and what pattern should be recognized next time.
 
-### Question 3: Non-Atomic Failure Behavior
-**Q**: A Terraform plan contains 5 resources. During `terraform apply`, resources 1 and 2 succeed, but resource 3 fails with a database connection timeout. What is the state of the system?
-- **A)** Terraform triggers an automatic rollback, destroying resources 1 and 2.
-- **B)** Terraform aborts and leaves `terraform.tfstate` completely empty.
-- **C)** Resources 1 and 2 are committed to `terraform.tfstate`, resource 3 is marked tainted/partially recorded, and resources 4 and 5 are not created.
-- **D)** Terraform freezes until the engineer manually types `ROLLBACK`.
+### Where the analogy breaks
 
-> **Correct Answer: C**  
-> **First-Principles Reason**: Terraform is non-atomic. Completed resources are immediately committed to state to prevent orphaned cloud infrastructure.
+Terraform questions have documented product semantics rather than an adversary. The objective is reliable recall of current behavior, not outsmarting trick questions; HashiCorp explicitly says its questions are not intended as tricks.
 
----
+## First-principles classification
 
-### Question 4: Immutable Resource Replacement (`ForceNew`)
-**Q**: In an existing production deployment, an engineer updates the `cidr_block` of an `aws_subnet` resource in HCL. What will `terraform plan` propose by default?
-- **A)** An in-place update (`~`) using `HTTP PATCH`.
-- **B)** A destructive Destroy-and-Recreate (`-/+`) plan, tearing down the existing subnet and all dependent instances before recreating it.
-- **C)** An error stating that CIDR blocks cannot be changed.
-- **D)** A refresh-only proposal.
+### Inputs
 
-> **Correct Answer: B**  
-> **First-Principles Reason**: In cloud provider schemas, subnet CIDRs are immutable and marked `ForceNew: true`. Terraform's default lifecycle executes Destroy-then-Create.
+- an objective-tagged prompt with one unambiguous best answer;
+- current official documentation;
+- the learner's answer, confidence, and explanation.
 
----
+### Constraints
 
-### Question 5: Safe Zero-Downtime Refactoring
-**Q**: You have a resource named `aws_instance.web` in production. You want to rename it to `aws_instance.frontend` in your `.tf` files. How do you prevent Terraform from destroying the running production VM on the next CI/CD run?
-- **A)** Run `terraform refresh`.
-- **B)** Add `lifecycle { ignore_changes = [name] }`.
-- **C)** Add a declarative `moved { from = aws_instance.web; to = aws_instance.frontend }` block in your code.
-- **D)** Delete the resource from the AWS Console and import it again.
+Question formats are true/false, multiple choice, and multiple answer. Avoid provider-specific facts outside the blueprint, undocumented internals, invented weights, and claims whose truth depends on missing context.
 
-> **Correct Answer: C**  
-> **First-Principles Reason**: The `moved {}` block informs the Core state engine to re-index the state address from `web` to `frontend` in memory during planning, preserving the physical cloud instance without destruction.
+### Transformation
 
----
+Answer without notes, state confidence, explain the governing rule, inspect each distractor, verify against the linked objective, and record the misconception if wrong.
 
-### Question 6: The `sensitive` Attribute & State Plaintext
-**Q**: A variable is declared with `sensitive = true` and passed as the master password to `aws_db_instance`. Which statement is TRUE?
-- **A)** The password is encrypted with AES-256 inside `terraform.tfstate`.
-- **B)** The password is redacted in CLI stdout/stderr outputs, but is stored in unencrypted plaintext JSON inside `terraform.tfstate`.
-- **C)** The password is never written to disk.
-- **D)** HashiCorp Vault is automatically provisioned to store the password.
+### Outputs
 
-> **Correct Answer: B**  
-> **First-Principles Reason**: `sensitive = true` is a UI presentation filter only. State files store the raw attributes returned from API calls in plaintext JSON.
+An error log groups misses as scope, phase, precedence, state-versus-remote, module scope, command semantics, or HCP Terraform boundary.
 
----
+## Review loop
 
-### Question 7: `count` vs `for_each` Addressing
-**Q**: Why is `for_each` preferred over `count` when provisioning a set of independent resources?
-- **A)** `count` is deprecated in Terraform 1.0+.
-- **B)** `for_each` uses string keys (e.g. `[ "web" ]`), preventing unintended cascading renames and deletions when an element is removed from the middle of the collection.
-- **C)** `for_each` runs 10x faster than `count`.
-- **D)** `count` cannot be used with modules.
+```mermaid
+flowchart LR
+    Q["Objective-tagged question"] --> A["Answer + confidence"]
+    A --> J["Justify rule"]
+    J --> V["Verify officially"]
+    V --> W{"Correct?"}
+    W -->|No| M["Record misconception"]
+    M --> X["Run safe experiment"]
+    X --> Q
+    W -->|Yes| R["Schedule retrieval"]
+```
 
-> **Correct Answer: B**  
-> **First-Principles Reason**: `count` addresses resources by numeric index (`[0]`, `[1]`). Removing an item shifts all subsequent indices, triggering destructive recreations. `for_each` binds state to stable map keys.
+## Practice set
+
+Answer before expanding the explanation.
+
+1. **True/false — 1b:** Declarative IaC makes infrastructure changes automatically correct.
+   **False.** It makes desired configuration reviewable and repeatable; an incorrect declaration can still cause harmful changes.
+
+2. **Multiple choice — 2a:** Which command installs required providers and updates dependency selections for a new working directory?
+   A. `terraform validate` B. `terraform init` C. `terraform show` D. `terraform output`
+   **B.** Init prepares the working directory and installs selected dependencies.
+
+3. **Multiple answer — 3:** Which two commands normally create an execution plan as part of their behavior? Choose two.
+   A. `terraform plan` B. `terraform fmt` C. `terraform apply` without a saved plan D. `terraform state list`
+   **A and C.** Apply in automatic plan mode creates a plan before approval/execution.
+
+4. **Multiple choice — 4a:** Which block reads existing information without declaring Terraform ownership of that object?
+   A. `resource` B. `data` C. `output` D. `terraform`
+   **B.** A data source reads data; a managed resource declares lifecycle ownership.
+
+5. **True/false — 4b:** A reference from one resource argument to another resource attribute can create an implicit dependency edge.
+   **True.** Terraform derives graph relationships from expression references.
+
+6. **Multiple choice — 4g:** Which construct validates a rule about an input variable at its declaration?
+   A. `validation` B. `backend` C. `provider` D. `moved`
+   **A.** A variable `validation` block rejects values that fail its condition.
+
+7. **Multiple choice — 5b:** Can a child module directly access an arbitrary variable declared only in its parent?
+   A. Yes B. No; the caller must pass a value through a module input
+   **B.** Module input/output interfaces establish scope and data flow.
+
+8. **Multiple answer — 5d:** Which two are valid ways to control module code selection? Choose two.
+   A. Registry module `version` constraint B. Git source immutable `ref` C. Editing `.terraform.lock.hcl` to add a module D. Provider `alias`
+   **A and B.** The dependency lock file tracks providers, not remote module versions.
+
+9. **True/false — 6b:** Every Terraform backend supports state locking.
+   **False.** Locking behavior depends on backend support and configuration.
+
+10. **Multiple choice — 6d:** What does `terraform plan -refresh-only` primarily propose?
+    A. Recreate drifted objects B. Update state/output values to observed remote changes C. Skip refresh D. Delete state
+    **B.** Refresh-only changes Terraform's recorded view, subject to review/apply.
+
+11. **Multiple choice — 7a:** Which configuration block can declare an import so the operation is reviewable in a plan?
+    A. `import` B. `moved` C. `check` D. `locals`
+    **A.** Import blocks support configuration-driven import.
+
+12. **Multiple answer — 7b/7c:** Which two help inspect or troubleshoot without directly editing raw state? Choose two.
+    A. `terraform state list` B. `TF_LOG` C. Editing `terraform.tfstate` D. Deleting `.terraform` during apply
+    **A and B.** Use supported CLI inspection and controlled logging.
+
+13. **Multiple choice — 8c:** In HCP Terraform, what groups related workspaces for organization and access patterns?
+    A. Project B. Provider alias C. Local value D. Resource instance
+    **A.** Projects organize workspaces; confirm current feature details in HCP Terraform docs.
+
+14. **True/false — 8b:** A policy failure can never block an HCP Terraform run.
+    **False.** Depending on framework and enforcement level, policy failures can prevent a run from proceeding.
+
+15. **Multiple choice — 8d:** Which command authenticates the Terraform CLI to HCP Terraform?
+    A. `terraform login` B. `terraform fmt` C. `terraform graph` D. `terraform force-unlock`
+    **A.** Login obtains/stores an API token through the supported CLI workflow.
+
+## Safe experiment
+
+1. Answer all questions without notes and record confidence from 1–3.
+2. For every wrong or low-confidence answer, map the question to the official sub-objective.
+3. Verify it using the content list's linked source.
+4. Run one local experiment for a workflow/state misconception.
+5. Re-answer only missed questions after a delay.
+
+## Failure laboratory
+
+Rewrite one question so two answers become conditionally correct. Identify the missing context, then repair the prompt until it has one defensible answer or an explicit number of selections.
+
+## Retrieval questions
+
+1. Which three question formats are published?
+2. Why should every question have an objective tag?
+3. What does confidence reveal beyond correctness?
+4. How should a wrong answer change later study?
+5. Which kinds of facts should be excluded from this question bank?
+
+## Teach-back challenge
+
+Choose three missed questions and teach the governing rule, why every distractor fails, how you verified it, and which safe experiment would expose the same misconception.
+
+## Official sources
+
+- [Official Associate 004 content list](https://developer.hashicorp.com/terraform/tutorials/certification-004/associate-review-004)
+- [Official Associate 004 sample questions](https://developer.hashicorp.com/terraform/tutorials/certification-004/associate-questions-004)
+- [Core Terraform workflow](https://developer.hashicorp.com/terraform/intro/core-workflow)
+- [HCP Terraform overview](https://developer.hashicorp.com/terraform/cloud-docs/overview)
+
+## Website storyboard
+
+Build an objective-tagged quiz that records answer, confidence, explanation, and misconception. The dashboard shows error categories and schedules only weak concepts for retrieval.
