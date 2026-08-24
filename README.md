@@ -5,6 +5,12 @@ This curriculum develops that ability through official sources, carefully bounde
 analogies, first-principles reasoning, visual execution models, safe experiments,
 and retrieval practice.
 
+This repository is the canonical source for the published [True Mastery of
+Terraform](https://terraform-mastery-textbook-5r2l4cyana-uc.a.run.app/posts/true-mastery-of-terraform-first-principles-journey/)
+course. The Friction Hunter website pins reviewed commits from this repository
+and generates its public module pages deterministically. Edit lessons here rather
+than editing generated website articles.
+
 This is a standalone educational project, not deployment infrastructure for the
 Friction Hunter or Token Cosmos products. Its boundary and contribution rules are
 defined in [docs/REPOSITORY_SCOPE.md](docs/REPOSITORY_SCOPE.md).

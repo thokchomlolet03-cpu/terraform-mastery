@@ -3,6 +3,27 @@
 Terraform Mastery is the source curriculum. Friction Hunter is the publication
 surface. Do not maintain two independent copies of the same lesson.
 
+## Implemented publication pipeline
+
+- Canonical repository: <https://github.com/thokchomlolet03-cpu/terraform-mastery>
+- Website repository: <https://github.com/thokchomlolet03-cpu/my-tech-blog>
+- The website pins this repository under `curriculum/terraform-mastery` as a Git
+  submodule.
+- `scripts/sync-terraform-curriculum.mjs` deterministically generates the 12
+  stable Astro module pages from the reviewed lesson files and lab guides.
+- Generated pages record the source commit, source paths, and a SHA-256 content
+  checksum. CI runs the generator in check mode and fails when publication has
+  drifted from the pinned curriculum revision.
+
+To publish a curriculum update:
+
+1. update and verify this repository;
+2. push the reviewed commit;
+3. update the website submodule to that commit;
+4. run `pnpm run sync:curriculum` in the website repository;
+5. commit the submodule pointer and generated articles together;
+6. let CI validate and deploy the static site.
+
 ## Content flow
 
 ```mermaid
