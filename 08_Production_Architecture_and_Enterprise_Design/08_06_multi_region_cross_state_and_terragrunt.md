@@ -1,146 +1,121 @@
-# 08.06 Multi-Region Architecture, Cross-State Orchestration & Ecosystem Wrappers (Terragrunt) 🌍⚙️
+# 08.06 Provider aliases and multi-stack orchestration
 
-> **"Global enterprise architectures require orchestrating resources across multiple cloud regions and decoupled environments. Mastering provider aliases, cross-state data contracts, and ecosystem orchestrators like Terragrunt is essential for senior infrastructure engineering."**
+> Provider aliases choose API configurations inside one graph; orchestration coordinates separate graphs. Neither mechanism creates availability by itself.
 
----
+## Why this matters
 
-## 1. Multi-Region Architectures & Provider Aliasing (`alias`)
+Multi-region systems cross identity, region, state, and failure boundaries. Confusing provider selection with stack orchestration can place resources in the wrong account, create hidden coupling, or turn disaster recovery into an untested diagram.
 
-By default, a `provider "aws" {}` block represents a single default region. To deploy resources into multiple regions simultaneously (e.g. Primary in `us-east-1` and Disaster Recovery in `eu-west-1`):
+## Learning outcomes
+
+After this lesson, you should be able to:
+
+- configure and pass provider aliases explicitly;
+- distinguish provider requirements from provider configurations;
+- decide whether regions belong in one state or separate states;
+- compare native Terraform, HCP Terraform, and third-party orchestration;
+- design dependency contracts and recovery tests without circular stacks.
+
+## Analogy: passports and itineraries
+
+A provider configuration is a passport plus destination: it determines which authority receives a request. An orchestrator is the itinerary that sequences multiple trips.
+
+### Where the analogy breaks
+
+Cloud resources can replicate asynchronously and have provider-specific dependencies. A single Terraform graph may span regions, while separate states require external sequencing and cannot share ordinary expression dependencies.
+
+## First-principles reconstruction
+
+### Inputs
+
+- accounts, projects, subscriptions, regions, and execution identities;
+- recovery objectives and correlated-failure assumptions;
+- resource ownership and dependency direction;
+- operational tooling and support constraints.
+
+### Constraints
+
+Aliased provider configurations are not inherited automatically by child modules. Child modules declare `configuration_aliases`; callers map actual provider configurations. Separate roots have separate locks and plans. Third-party wrappers add their own language, upgrade cycle, and failure modes.
+
+### Transformation
+
+Choose the state boundary first. Within one root, define explicit provider configurations and pass aliases. Across roots, publish minimal contracts and use a pipeline or supported orchestrator to order changes. Exercise failover independently of deployment.
+
+### Outputs
+
+The architecture records where each resource is managed, which identity and provider configuration reaches it, how contracts are published, and how deployment, rollback, and regional recovery are tested.
+
+## Boundary model
+
+```mermaid
+flowchart LR
+    R["Root module and state"] --> P1["aws.primary"]
+    R --> P2["aws.recovery"]
+    R --> C["Published contract"]
+    C --> R2["Separate consumer root and state"]
+    O["Pipeline / orchestrator"] --> R
+    O --> R2
+```
+
+## Worked example
 
 ```hcl
-# Default Provider (Primary Region: N. Virginia)
 provider "aws" {
   region = "us-east-1"
 }
 
-# Aliased Provider (DR Region: Ireland)
 provider "aws" {
-  alias  = "ireland"
-  region = "eu-west-1"
+  alias  = "recovery"
+  region = "us-west-2"
 }
 
-# Resource in Primary Region
-resource "aws_s3_bucket" "primary_storage" {
-  bucket = "my-company-primary-data-us-east-1"
-}
+module "replication" {
+  source = "./modules/replication"
 
-# Resource in DR Region using Provider Alias
-resource "aws_s3_bucket" "replica_storage" {
-  provider = aws.ireland
-  bucket   = "my-company-replica-data-eu-west-1"
-}
-```
-
----
-
-## 2. Passing Provider Aliases to Child Modules
-
-When calling a reusable child module that needs access to multiple regions:
-
-```hcl
-# Root main.tf
-module "multi_region_database" {
-  source = "./modules/replicated_db"
-
-  # Explicit provider mapping contract:
   providers = {
-    aws.primary = aws
-    aws.dr      = aws.ireland
+    aws.primary  = aws
+    aws.recovery = aws.recovery
   }
 }
 ```
 
-Inside the child module (`modules/replicated_db/versions.tf`):
-```hcl
-terraform {
-  required_providers {
-    aws = {
-      source                = "hashicorp/aws"
-      version               = "~> 5.0"
-      configuration_aliases = [aws.primary, aws.dr] # Declares required aliases
-    }
-  }
-}
+The child module declares `configuration_aliases = [aws.primary, aws.recovery]` and places `provider = aws.primary` or `provider = aws.recovery` on resources. A shared child module generally declares its minimum compatible provider version; the root controls final selection.
 
-resource "aws_dynamodb_table" "primary" {
-  provider = aws.primary
-  name     = "global-orders-table"
-  ...
-}
+Terragrunt and Terramate can reduce repetition and coordinate roots, but they are ecosystem tools, not Terraform language features. Evaluate them against simpler alternatives: generated configuration, repository templates, HCP Terraform projects/workspaces/stacks where applicable, or an explicit CI dependency graph. Pin wrapper versions and test their behavior like any other dependency.
 
-resource "aws_dynamodb_table_replica" "dr" {
-  provider = aws.dr
-  table_name = aws_dynamodb_table.primary.name
-  ...
-}
-```
+For an S3 backend, current Terraform supports `use_lockfile = true`; DynamoDB-based locking is deprecated. Do not copy older wrapper examples that create new DynamoDB lock tables without a migration reason.
 
----
+## Safe experiment
 
-## 3. Cross-State Orchestration: Remote State vs. Cloud Parameter Stores
+1. Build a local module that declares two aliases of the `local` provider.
+2. Pass both configurations explicitly from a root module.
+3. Predict which directory receives each file, apply, and inspect state addresses.
+4. Remove one provider mapping and observe validation.
+5. Restore the mapping and destroy all files.
 
-How do decoupled stacks (e.g. `10_networking` and `30_compute`) share parameters?
+## Failure laboratory
 
-```
-                    CROSS-STACK DATA SHARING MODELS
-                    
-  Model A: terraform_remote_state                Model B: Cloud SSM / Secrets Manager
-  
-  [ 10_networking ]                              [ 10_networking ]
-         │                                              │
-         ▼ (Writes output)                              ▼ (HTTP PUT Parameter)
-  [ s3://tfstate/network.tfstate ]               [ AWS SSM Parameter Store: /net/vpc_id ]
-         ▲                                              ▲
-         │ (Directly reads remote state JSON)           │ (HTTP GET Parameter via data source)
-  [ 30_compute ]                                 [ 30_compute ]
-```
+Define only aliased provider blocks and omit an explicit default while a resource expects the default. Explain Terraform's implied empty configuration and the resulting diagnostic or misconfiguration risk. Add a deliberate default and revalidate.
 
-### Comparing the Two Models:
+## Retrieval questions
 
-| Feature | `terraform_remote_state` | Cloud Parameter Store (AWS SSM / Consul) |
-| :--- | :--- | :--- |
-| **Coupling** | Tight: Compute must know exact S3 bucket, path, and IAM state permissions. | **Loose**: Compute only needs to know the parameter name (`/prod/network/vpc_id`). |
-| **Security Risk** | 🚨 **High**: Gives compute pipeline full read access to network state, exposing all unencrypted network secrets. | 🟢 **Zero**: Compute IAM role only receives read access to that specific SSM key. |
-| **Recommendation** | Legacy / Monolithic migrations. | **Enterprise Production Standard.** |
+1. What does a provider alias select?
+2. Why must child modules declare `configuration_aliases`?
+3. When might two regions require separate state?
+4. What new risks does an orchestration wrapper add?
+5. What replaced the recommended new-use DynamoDB locking pattern for S3?
 
----
+## Teach-back challenge
 
-## 4. Ecosystem Orchestrators: Why Terragrunt & Terramate Exist 🏛️
+Design a two-region system and defend its state boundaries, provider mappings, identities, contracts, orchestration, recovery objectives, and failover evidence.
 
-In large organizations managing 50 AWS accounts and hundreds of environments (`dev`, `qa`, `staging`, `prod`), vanilla Terraform has two architectural limitations:
+## Official sources
 
-1. **Static `backend {}` Blocks**: Terraform does not allow variables or interpolation inside `backend "s3" {}`. You must duplicate bucket names and state keys across every directory.
-2. **Boilerplate Duplication**: Copy-pasting the same `provider` and `versions` blocks into 100 folders violates DRY principles.
+- [Provider configuration](https://developer.hashicorp.com/terraform/language/providers/configuration)
+- [Providers within modules](https://developer.hashicorp.com/terraform/language/modules/develop/providers)
+- [`providers` module meta-argument](https://developer.hashicorp.com/terraform/language/meta-arguments/module-providers)
+- [S3 backend locking](https://developer.hashicorp.com/terraform/language/backend/s3)
 
-### How Terragrunt Solves This:
-Terragrunt is a thin wrapper that executes on top of Terraform:
+## Friction Hunter storyboard
 
-```
-environments/
-├── terragrunt.hcl           # Root config: Generates remote backend & provider blocks dynamically
-├── dev/
-│   └── vpc/terragrunt.hcl   # Inputs only: cidr = "10.0.0.0/16"
-└── prod/
-    └── vpc/terragrunt.hcl   # Inputs only: cidr = "10.100.0.0/16"
-```
-
-```hcl
-# Root terragrunt.hcl
-remote_state {
-  backend = "s3"
-  generate = {
-    path      = "backend.tf"
-    if_exists = "overwrite"
-  }
-  config = {
-    bucket         = "my-state-bucket-${get_aws_account_id()}"
-    key            = "${path_relative_to_include()}/terraform.tfstate"
-    region         = "us-east-1"
-    dynamodb_table = "terraform-locks"
-  }
-}
-```
-
-- **Dynamic Backend Generation**: Automatically calculates the S3 key path based on the directory structure.
-- **Dependency Graphs Across Folders**: Automatically runs `terragrunt run-all apply`, calculating topological dependencies across separate state directories.
+Use a region-and-state canvas. Learners connect aliases, roots, identities, and contracts; the view flags implicit defaults, circular dependencies, broad state access, and untested recovery paths.

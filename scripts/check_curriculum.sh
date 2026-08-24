@@ -29,6 +29,12 @@ rewritten_lessons=(
   "07_State_Manipulation_and_Safe_Refactoring/07_02_declarative_moved_blocks.md"
   "07_State_Manipulation_and_Safe_Refactoring/07_03_importing_unmanaged_infrastructure.md"
   "07_State_Manipulation_and_Safe_Refactoring/07_04_emergency_state_surgery_and_disaster_recovery.md"
+  "08_Production_Architecture_and_Enterprise_Design/08_01_blast_radius_isolation.md"
+  "08_Production_Architecture_and_Enterprise_Design/08_02_enterprise_module_design.md"
+  "08_Production_Architecture_and_Enterprise_Design/08_03_ci_cd_zero_laptop_pipeline.md"
+  "08_Production_Architecture_and_Enterprise_Design/08_04_policy_as_code_and_governance.md"
+  "08_Production_Architecture_and_Enterprise_Design/08_05_native_testing_and_static_analysis.md"
+  "08_Production_Architecture_and_Enterprise_Design/08_06_multi_region_cross_state_and_terragrunt.md"
 )
 
 required_patterns=(
