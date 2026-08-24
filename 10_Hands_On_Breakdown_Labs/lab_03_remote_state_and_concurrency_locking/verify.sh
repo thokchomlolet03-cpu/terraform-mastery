@@ -5,7 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
 cleanup() {
-  terraform destroy -auto-approve -no-color >/dev/null 2>&1 || true
+  if terraform destroy -auto-approve -no-color >/dev/null 2>&1; then
+    rm -f terraform.tfstate terraform.tfstate.backup
+  fi
   rm -f proc1.log proc2.log lock_test_output.json
 }
 trap cleanup EXIT INT TERM
@@ -38,7 +40,7 @@ terraform state list | grep -Fxq "time_sleep.slow_provisioning" || {
 # Step 4: Cleanup
 echo "▶️ Step 5: Cleaning up resources (terraform destroy)..."
 terraform destroy -auto-approve -no-color
-rm -f proc1.log proc2.log lock_test_output.json
+rm -f proc1.log proc2.log lock_test_output.json terraform.tfstate terraform.tfstate.backup
 
 echo "============================================================"
 trap - EXIT INT TERM

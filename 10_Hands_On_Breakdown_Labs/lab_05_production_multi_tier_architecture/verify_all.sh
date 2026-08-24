@@ -8,7 +8,9 @@ LAB05_DIR="${LABS_DIR}/lab_05_production_multi_tier_architecture"
 destroy_if_initialized() {
   local stack_dir="$1"
   if [[ -d "${stack_dir}/.terraform" ]]; then
-    terraform -chdir="${stack_dir}" destroy -auto-approve -no-color >/dev/null 2>&1 || true
+    if terraform -chdir="${stack_dir}" destroy -auto-approve -no-color >/dev/null 2>&1; then
+      rm -f "${stack_dir}/terraform.tfstate" "${stack_dir}/terraform.tfstate.backup"
+    fi
   fi
 }
 
@@ -26,7 +28,7 @@ cleanup_lab05() {
 trap cleanup_lab05 EXIT INT TERM
 
 echo "================================================================================"
-echo "🏛️ RUNNING MASTER TEST SUITE: TRUE MASTERY OF TERRAFORM LABS"
+echo "🏛️ RUNNING MASTER TEST SUITE: TERRAFORM PREDICT-AND-VERIFY LABS"
 echo "================================================================================"
 
 # Lab 01
@@ -41,7 +43,7 @@ echo "▶️ [2/5] Executing Lab 02: Modular DAG & Graph Visualization..."
 
 # Lab 03
 echo ""
-echo "▶️ [3/5] Executing Lab 03: Remote State & Distributed Mutex Concurrency Locking..."
+echo "▶️ [3/5] Executing Lab 03: Local State Concurrency Locking..."
 "${LABS_DIR}/lab_03_remote_state_and_concurrency_locking/verify.sh"
 
 # Lab 04
@@ -51,7 +53,7 @@ echo "▶️ [4/5] Executing Lab 04: Break It to Learn It Failure Engineering...
 
 # Lab 05 Multi-Tier Execution
 echo ""
-echo "▶️ [5/5] Executing Lab 05: Production Multi-Tier Enterprise Architecture..."
+echo "▶️ [5/5] Executing Lab 05: Production-Inspired Multi-Tier Simulation..."
 mkdir -p "${LAB05_DIR}/shared_params"
 
 echo "  ├─► Deploying Tier 00: Bootstrap..."

@@ -14,7 +14,9 @@ remove_temp_dir() {
 }
 
 cleanup() {
-  terraform -chdir="${SCRIPT_DIR}" destroy -auto-approve -no-color >/dev/null 2>&1 || true
+  if terraform -chdir="${SCRIPT_DIR}" destroy -auto-approve -no-color >/dev/null 2>&1; then
+    rm -f "${SCRIPT_DIR}/terraform.tfstate" "${SCRIPT_DIR}/terraform.tfstate.backup"
+  fi
   rm -f "${SCRIPT_DIR}/app_config.json" \
     "${SCRIPT_DIR}/lab04-refresh.txt" \
     "${SCRIPT_DIR}/lab04-replace.tfplan"

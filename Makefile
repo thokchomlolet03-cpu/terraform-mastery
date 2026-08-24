@@ -1,4 +1,6 @@
-.PHONY: validate content labs provider
+.PHONY: verify validate content labs provider
+
+verify: validate labs provider
 
 validate:
 	./scripts/check_curriculum.sh

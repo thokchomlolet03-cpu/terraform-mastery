@@ -31,7 +31,7 @@ resource "google_compute_subnetwork" "free_tier_subnet" {
 # This shape is currently Free Tier-eligible, not a guarantee of a zero bill.
 resource "google_compute_instance" "free_tier_vm" {
   name         = var.instance_name
-  machine_type = "e2-micro" # STRICT ALWAYS-FREE MACHINE TYPE
+  machine_type = "e2-micro" # Currently Free Tier-eligible; verify before apply.
   zone         = var.zone
 
   boot_disk {

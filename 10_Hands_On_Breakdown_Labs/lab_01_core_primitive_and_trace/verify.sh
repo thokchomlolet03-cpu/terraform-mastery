@@ -5,7 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
 cleanup() {
-  terraform destroy -auto-approve -no-color >/dev/null 2>&1 || true
+  if terraform destroy -auto-approve -no-color >/dev/null 2>&1; then
+    rm -f terraform.tfstate terraform.tfstate.backup
+  fi
   rm -f lab01.tfplan lab01-debug.log
 }
 trap cleanup EXIT INT TERM
@@ -61,6 +63,6 @@ fi
 
 echo "============================================================"
 trap - EXIT INT TERM
-rm -f lab01.tfplan lab01-debug.log
+rm -f lab01.tfplan lab01-debug.log terraform.tfstate terraform.tfstate.backup
 echo "Lab 01 passed: workflow, binding, output, and cleanup verified."
 echo "============================================================"

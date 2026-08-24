@@ -32,7 +32,15 @@ for config in "${configs[@]}"; do
   terraform -chdir="${ROOT_DIR}/${config}" validate -no-color
 done
 
-terraform -chdir="${ROOT_DIR}/10_Hands_On_Breakdown_Labs/lab_02_modular_dag_and_graph_visualization" test -no-color
+test_configs=(
+  "10_Hands_On_Breakdown_Labs/lab_02_modular_dag_and_graph_visualization"
+  "12_Zero_Cost_Cloud_Architecture_and_Global_Access/terraform_gcp_free_tier"
+)
+
+for config in "${test_configs[@]}"; do
+  echo "==> Testing ${config}"
+  terraform -chdir="${ROOT_DIR}/${config}" test -no-color
+done
 
 (
   cd "${ROOT_DIR}/11_Peak_Mastery_Custom_Provider_Development/lab_custom_go_provider"

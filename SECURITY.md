@@ -10,7 +10,9 @@ without cloud credentials. That backend is appropriate for a single-machine lab,
 not collaborative or production infrastructure. Use an encrypted remote backend
 with locking, access control, backups, and audit logging for real environments.
 
-The GCP example creates a public HTTP endpoint and deliberately creates no SSH
-firewall rule unless `ssh_source_ranges` is set to specific trusted CIDRs. Review
-your billing account, quotas, enabled APIs, egress, and provider pricing before
-applying any cloud configuration.
+The GCP example creates no external IPv4 address and no ingress firewall rules by
+default. Public IPv4 and HTTP are explicit opt-ins; SSH rejects `0.0.0.0/0`.
+External IPv4, transfer, attached services, quotas, and provider pricing can still
+produce charges. `make validate` uses provider mocks and never performs a cloud
+apply. Review current official pricing, billing eligibility, the complete plan,
+identity, monitoring, and cleanup before any independently authorized apply.

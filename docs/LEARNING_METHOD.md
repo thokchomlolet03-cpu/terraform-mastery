@@ -59,7 +59,7 @@ Each lesson ends with a local or explicitly bounded experiment. Prefer built-in,
 Before executing a cloud lab, the learner must know:
 
 - what can be created;
-- the maximum expected cost;
+- a dated estimate range and the assumptions that bound it;
 - where state is stored;
 - how to destroy or recover it.
 

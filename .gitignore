@@ -17,6 +17,10 @@
 **/shared_params/
 **/proc1.log
 **/proc2.log
+**/lab01-debug.log
+**/lab04-refresh.txt
+**/replacement.json
+**/dag_graph.dot
 **/dag_graph.png
 
 # Locally built custom-provider executables.

@@ -5,7 +5,9 @@ SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "${SCRIPT_DIR}"
 
 cleanup() {
-  terraform destroy -auto-approve -no-color >/dev/null 2>&1 || true
+  if terraform destroy -auto-approve -no-color >/dev/null 2>&1; then
+    rm -f terraform.tfstate terraform.tfstate.backup
+  fi
   rm -f dag_graph.dot dag_graph.png
 }
 trap cleanup EXIT INT TERM
@@ -69,6 +71,6 @@ terraform destroy -auto-approve -no-color
 
 echo "============================================================"
 trap - EXIT INT TERM
-rm -f dag_graph.dot dag_graph.png
+rm -f dag_graph.dot dag_graph.png terraform.tfstate terraform.tfstate.backup
 echo "Lab 02 passed: tests, graph rendering, module addresses, and cleanup verified."
 echo "============================================================"
